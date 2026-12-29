@@ -4,13 +4,21 @@ import com.mojang.brigadier.CommandDispatcher;
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.Level;
 import net.minecraftforge.network.PacketDistributor;
+import net.minecraftforge.registries.ForgeRegistries;
 
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 public class PartyManager {
     public static class Party {
@@ -23,12 +31,92 @@ public class PartyManager {
         }
     }
 
+    public static class ServerGrave {
+        public final String graveId;
+        public final UUID ownerUuid;
+        public final String ownerName;
+        public final double x, y, z;
+        public final String dimension;
+
+        public ServerGrave(String graveId, UUID ownerUuid, String ownerName, double x, double y, double z, String dimension) {
+            this.graveId = graveId;
+            this.ownerUuid = ownerUuid;
+            this.ownerName = ownerName;
+            this.x = x;
+            this.y = y;
+            this.z = z;
+            this.dimension = dimension;
+        }
+    }
+
     private static final Map<UUID, Party> PLAYER_PARTY = new ConcurrentHashMap<>();
     private static final Map<UUID, UUID> PENDING_INVITES = new ConcurrentHashMap<>();
+    private static final List<ServerGrave> ACTIVE_GRAVES = new CopyOnWriteArrayList<>();
+    private static final ResourceLocation GRAVESTONE_ID = new ResourceLocation("gravestone", "gravestone");
 
     public static boolean areInSameParty(UUID a, UUID b) {
         Party pA = PLAYER_PARTY.get(a);
         return pA != null && pA == PLAYER_PARTY.get(b);
+    }
+
+    public static void recordGrave(ServerPlayer deadPlayer, double x, double y, double z, String dimension) {
+        String id = deadPlayer.getUUID().toString().substring(0, 8) + "_" + (System.currentTimeMillis() % 100000);
+        ACTIVE_GRAVES.add(new ServerGrave(id, deadPlayer.getUUID(), deadPlayer.getName().getString(), x, y, z, dimension));
+
+        MinecraftServer server = deadPlayer.getServer();
+        if (server != null) {
+            Party party = PLAYER_PARTY.get(deadPlayer.getUUID());
+            String msg = String.format("🪦 Могила %s появилась на [X:%d, Y:%d, Z:%d] (%s)",
+                    deadPlayer.getName().getString(), (int) x, (int) y, (int) z, dimension);
+            if (party != null) {
+                broadcastParty(server, party, msg, ChatFormatting.GOLD);
+            } else {
+                deadPlayer.sendSystemMessage(Component.literal(msg).withStyle(ChatFormatting.GOLD));
+            }
+            syncAllPlayers(server);
+        }
+    }
+
+    public static void removeGraveAt(MinecraftServer server, int bx, int by, int bz, String dimension) {
+        boolean changed = ACTIVE_GRAVES.removeIf(g ->
+                g.dimension.equals(dimension)
+                && Math.abs(Math.floor(g.x) - bx) <= 1
+                && Math.abs(Math.floor(g.y) - by) <= 1
+                && Math.abs(Math.floor(g.z) - bz) <= 1
+        );
+        if (changed && server != null) {
+            syncAllPlayers(server);
+        }
+    }
+
+    private static void cleanupMissingGraves(MinecraftServer server) {
+        if (ACTIVE_GRAVES.isEmpty()) return;
+        ACTIVE_GRAVES.removeIf(g -> {
+            ResourceKey<Level> key = ResourceKey.create(Registries.DIMENSION, new ResourceLocation(g.dimension.contains(":") ? g.dimension : "minecraft:" + g.dimension));
+            ServerLevel level = server.getLevel(key);
+            if (level == null) return false;
+            BlockPos pos = BlockPos.containing(g.x, g.y, g.z);
+            if (!level.isLoaded(pos)) return false;
+            ResourceLocation blockId = ForgeRegistries.BLOCKS.getKey(level.getBlockState(pos).getBlock());
+            return !GRAVESTONE_ID.equals(blockId);
+        });
+    }
+
+    public static void tickSyncAll(MinecraftServer server) {
+        if (server == null) return;
+        cleanupMissingGraves(server);
+        for (ServerPlayer sp : server.getPlayerList().getPlayers()) {
+            if (PLAYER_PARTY.containsKey(sp.getUUID()) || !ACTIVE_GRAVES.isEmpty()) {
+                syncForPlayer(sp);
+            }
+        }
+    }
+
+    public static void syncAllPlayers(MinecraftServer server) {
+        if (server == null) return;
+        for (ServerPlayer sp : server.getPlayerList().getPlayers()) {
+            syncForPlayer(sp);
+        }
     }
 
     public static void invite(ServerPlayer inviter, UUID targetId) {
@@ -75,8 +163,7 @@ public class PartyManager {
         PLAYER_PARTY.put(player.getUUID(), party);
 
         broadcastParty(player.getServer(), party, "✔ " + player.getName().getString() + " присоединился к пати!", ChatFormatting.GREEN);
-        syncAllInParty(player.getServer(), party);
-        syncForPlayer(player);
+        syncAllPlayers(player.getServer());
     }
 
     public static void declineInvite(ServerPlayer player) {
@@ -102,7 +189,6 @@ public class PartyManager {
         if (target != null) {
             target.sendSystemMessage(Component.literal(isSelf ? "Вы покинули пати." : "Вас исключили из пати.")
                     .withStyle(ChatFormatting.YELLOW));
-            syncForPlayer(target);
         }
 
         if (party.members.size() <= 1) {
@@ -111,17 +197,17 @@ public class PartyManager {
                 ServerPlayer remPlayer = server.getPlayerList().getPlayer(rem);
                 if (remPlayer != null) {
                     remPlayer.sendSystemMessage(Component.literal("Пати распущено.").withStyle(ChatFormatting.GRAY));
-                    syncForPlayer(remPlayer);
                 }
             }
             party.members.clear();
+            syncAllPlayers(server);
             return;
         }
 
         if (party.leader.equals(targetId)) {
             party.leader = party.members.get(0);
         }
-        syncAllInParty(server, party);
+        syncAllPlayers(server);
     }
 
     public static void handleLogout(ServerPlayer player) {
@@ -142,7 +228,11 @@ public class PartyManager {
             for (UUID id : party.members) {
                 ServerPlayer p = server.getPlayerList().getPlayer(id);
                 if (p != null) {
-                    membersList.add(new SyncPartyPacket.PlayerEntry(id, p.getName().getString(), id.equals(party.leader)));
+                    String dim = p.level().dimension().location().getPath();
+                    membersList.add(new SyncPartyPacket.PlayerEntry(
+                            id, p.getName().getString(), id.equals(party.leader),
+                            p.getHealth(), p.getMaxHealth(), p.getX(), p.getY(), p.getZ(), dim
+                    ));
                 }
             }
         }
@@ -150,7 +240,20 @@ public class PartyManager {
         List<SyncPartyPacket.PlayerEntry> onlineList = new ArrayList<>();
         for (ServerPlayer p : server.getPlayerList().getPlayers()) {
             if (!p.getUUID().equals(player.getUUID()) && !PLAYER_PARTY.containsKey(p.getUUID())) {
-                onlineList.add(new SyncPartyPacket.PlayerEntry(p.getUUID(), p.getName().getString(), false));
+                String dim = p.level().dimension().location().getPath();
+                onlineList.add(new SyncPartyPacket.PlayerEntry(
+                        p.getUUID(), p.getName().getString(), false,
+                        p.getHealth(), p.getMaxHealth(), p.getX(), p.getY(), p.getZ(), dim
+                ));
+            }
+        }
+
+        List<SyncPartyPacket.GraveEntry> visibleGraves = new ArrayList<>();
+        for (ServerGrave g : ACTIVE_GRAVES) {
+            boolean isOwn = g.ownerUuid.equals(player.getUUID());
+            boolean isMate = party != null && party.members.contains(g.ownerUuid);
+            if (isOwn || isMate) {
+                visibleGraves.add(new SyncPartyPacket.GraveEntry(g.graveId, g.ownerName, g.x, g.y, g.z, g.dimension));
             }
         }
 
@@ -162,14 +265,7 @@ public class PartyManager {
         }
 
         CombatMarkerMod.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),
-                new SyncPartyPacket(inParty, isLeader, inviterName, membersList, onlineList));
-    }
-
-    private static void syncAllInParty(MinecraftServer server, Party party) {
-        for (UUID id : party.members) {
-            ServerPlayer p = server.getPlayerList().getPlayer(id);
-            if (p != null) syncForPlayer(p);
-        }
+                new SyncPartyPacket(inParty, isLeader, inviterName, membersList, onlineList, visibleGraves));
     }
 
     private static void broadcastParty(MinecraftServer server, Party party, String msg, ChatFormatting color) {

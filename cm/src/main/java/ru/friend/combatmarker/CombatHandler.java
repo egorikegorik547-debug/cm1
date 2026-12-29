@@ -1,17 +1,24 @@
 ﻿package ru.friend.combatmarker;
 
 import net.minecraft.ChatFormatting;
+import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.monster.Enemy;
+import net.minecraft.world.level.block.Block;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.living.LivingAttackEvent;
 import net.minecraftforge.event.entity.living.LivingDeathEvent;
 import net.minecraftforge.event.entity.living.LivingHurtEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
+import net.minecraftforge.event.level.BlockEvent;
+import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.network.PacketDistributor;
+import net.minecraftforge.registries.ForgeRegistries;
 
 import java.util.Map;
 import java.util.UUID;
@@ -20,6 +27,25 @@ import java.util.concurrent.ConcurrentHashMap;
 public class CombatHandler {
     public static final int COMBAT_DURATION_TICKS = 300;
     private static final Map<UUID, Integer> TIMERS = new ConcurrentHashMap<>();
+    private static final ResourceLocation GRAVESTONE_BLOCK_ID = new ResourceLocation("gravestone", "gravestone");
+    private int partySyncCounter = 0;
+
+    @SubscribeEvent
+    public void onServerTick(TickEvent.ServerTickEvent event) {
+        if (event.phase != TickEvent.Phase.END) return;
+        partySyncCounter++;
+        if (partySyncCounter >= 10) {
+            partySyncCounter = 0;
+            PartyManager.tickSyncAll(event.getServer());
+        }
+    }
+
+    @SubscribeEvent
+    public void onPlayerLogin(PlayerEvent.PlayerLoggedInEvent event) {
+        if (event.getEntity() instanceof ServerPlayer player && !player.level().isClientSide()) {
+            PartyManager.syncAllPlayers(player.getServer());
+        }
+    }
 
     @SubscribeEvent
     public void onLivingAttack(LivingAttackEvent event) {
@@ -92,13 +118,60 @@ public class CombatHandler {
         }
     }
 
-    @SubscribeEvent
+    @SubscribeEvent(priority = EventPriority.LOWEST)
     public void onPlayerDeath(LivingDeathEvent event) {
         if (event.getEntity() instanceof ServerPlayer player && !player.level().isClientSide()) {
             if (TIMERS.remove(player.getUUID()) != null) {
                 syncToClient(player, 0);
             }
+
+            if (player.level() instanceof ServerLevel serverLevel && player.getServer() != null) {
+                BlockPos deathPos = player.blockPosition();
+                String dim = serverLevel.dimension().location().getPath();
+
+                player.getServer().tell(new net.minecraft.server.TickTask(
+                        player.getServer().getTickCount() + 2,
+                        () -> {
+                            BlockPos foundGrave = findNearestGravestone(serverLevel, deathPos, 8);
+                            BlockPos finalPos = foundGrave != null ? foundGrave : deathPos;
+                            PartyManager.recordGrave(player, finalPos.getX() + 0.5, finalPos.getY() + 0.5, finalPos.getZ() + 0.5, dim);
+                        }
+                ));
+            }
         }
+    }
+
+    @SubscribeEvent
+    public void onBlockBreak(BlockEvent.BreakEvent event) {
+        if (event.getLevel().isClientSide()) return;
+        Block block = event.getState().getBlock();
+        ResourceLocation key = ForgeRegistries.BLOCKS.getKey(block);
+        if (GRAVESTONE_BLOCK_ID.equals(key) && event.getLevel() instanceof ServerLevel sl) {
+            BlockPos pos = event.getPos();
+            String dim = sl.dimension().location().getPath();
+            PartyManager.removeGraveAt(sl.getServer(), pos.getX(), pos.getY(), pos.getZ(), dim);
+        }
+    }
+
+    private BlockPos findNearestGravestone(ServerLevel level, BlockPos center, int radius) {
+        BlockPos best = null;
+        double bestDist = Double.MAX_VALUE;
+        for (int dx = -radius; dx <= radius; dx++) {
+            for (int dy = -radius; dy <= radius; dy++) {
+                for (int dz = -radius; dz <= radius; dz++) {
+                    BlockPos check = center.offset(dx, dy, dz);
+                    ResourceLocation id = ForgeRegistries.BLOCKS.getKey(level.getBlockState(check).getBlock());
+                    if (GRAVESTONE_BLOCK_ID.equals(id)) {
+                        double d = check.distSqr(center);
+                        if (d < bestDist) {
+                            bestDist = d;
+                            best = check;
+                        }
+                    }
+                }
+            }
+        }
+        return best;
     }
 
     @SubscribeEvent
@@ -116,6 +189,7 @@ public class CombatHandler {
                 }
                 player.kill();
             }
+            PartyManager.syncAllPlayers(player.getServer());
         }
     }
 

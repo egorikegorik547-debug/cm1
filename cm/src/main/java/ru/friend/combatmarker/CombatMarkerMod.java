@@ -1,8 +1,10 @@
 ﻿package ru.friend.combatmarker;
 
 import com.mojang.blaze3d.platform.InputConstants;
+import net.minecraft.ChatFormatting;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.InputEvent;
@@ -10,9 +12,11 @@ import net.minecraftforge.client.event.RegisterGuiOverlaysEvent;
 import net.minecraftforge.client.event.RegisterKeyMappingsEvent;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.RegisterCommandsEvent;
+import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.IEventBus;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
+import net.minecraftforge.fml.event.lifecycle.FMLClientSetupEvent;
 import net.minecraftforge.fml.event.lifecycle.FMLCommonSetupEvent;
 import net.minecraftforge.fml.javafmlmod.FMLJavaModLoadingContext;
 import net.minecraftforge.network.NetworkRegistry;
@@ -22,7 +26,7 @@ import org.lwjgl.glfw.GLFW;
 @Mod(CombatMarkerMod.MODID)
 public class CombatMarkerMod {
     public static final String MODID = "combatmarker";
-    private static final String PROTOCOL = "1";
+    private static final String PROTOCOL = "4";
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             new ResourceLocation(MODID, "main"),
             () -> PROTOCOL,
@@ -33,6 +37,7 @@ public class CombatMarkerMod {
     public CombatMarkerMod() {
         IEventBus modEventBus = FMLJavaModLoadingContext.get().getModEventBus();
         modEventBus.addListener(this::commonSetup);
+        modEventBus.addListener(this::clientSetup);
         MinecraftForge.EVENT_BUS.register(new CombatHandler());
         MinecraftForge.EVENT_BUS.addListener(this::onRegisterCommands);
     }
@@ -47,6 +52,11 @@ public class CombatMarkerMod {
                 SyncPartyPacket::encode, SyncPartyPacket::decode, SyncPartyPacket::handle);
     }
 
+    private void clientSetup(final FMLClientSetupEvent event) {
+        ClientConfig.load();
+        WaypointManager.load();
+    }
+
     private void onRegisterCommands(RegisterCommandsEvent event) {
         PartyManager.registerCommands(event.getDispatcher());
     }
@@ -54,6 +64,7 @@ public class CombatMarkerMod {
     @Mod.EventBusSubscriber(modid = MODID, bus = Mod.EventBusSubscriber.Bus.MOD, value = Dist.CLIENT)
     public static class ClientModEvents {
         public static KeyMapping OPEN_PARTY_KEY;
+        public static KeyMapping QUICK_WAYPOINT_KEY;
 
         @SubscribeEvent
         public static void registerOverlays(RegisterGuiOverlaysEvent event) {
@@ -63,24 +74,62 @@ public class CombatMarkerMod {
         @SubscribeEvent
         public static void registerKeys(RegisterKeyMappingsEvent event) {
             OPEN_PARTY_KEY = new KeyMapping(
-                    "Открыть меню пати",
+                    "Открыть меню отряда, меток и настроек",
                     InputConstants.Type.KEYSYM,
                     GLFW.GLFW_KEY_P,
                     "Combat Marker"
             );
+            QUICK_WAYPOINT_KEY = new KeyMapping(
+                    "Быстро поставить метку на координатах",
+                    InputConstants.Type.KEYSYM,
+                    GLFW.GLFW_KEY_M,
+                    "Combat Marker"
+            );
             event.register(OPEN_PARTY_KEY);
+            event.register(QUICK_WAYPOINT_KEY);
         }
     }
 
     @Mod.EventBusSubscriber(modid = MODID, value = Dist.CLIENT)
     public static class ClientForgeEvents {
+        private static boolean wasDead = false;
+
         @SubscribeEvent
         public static void onKeyInput(InputEvent.Key event) {
+            Minecraft mc = Minecraft.getInstance();
+            if (mc.player == null || mc.screen != null) return;
+
             if (ClientModEvents.OPEN_PARTY_KEY != null && ClientModEvents.OPEN_PARTY_KEY.consumeClick()) {
-                Minecraft mc = Minecraft.getInstance();
-                if (mc.player != null && mc.screen == null) {
-                    mc.setScreen(new PartyScreen());
-                }
+                mc.setScreen(new PartyScreen());
+            }
+            if (ClientModEvents.QUICK_WAYPOINT_KEY != null && ClientModEvents.QUICK_WAYPOINT_KEY.consumeClick()) {
+                WaypointManager.addHere("");
+                mc.player.displayClientMessage(
+                        Component.literal("📍 Метка сохранена на [" + (int) mc.player.getX() + ", " + (int) mc.player.getY() + ", " + (int) mc.player.getZ() + "]")
+                                .withStyle(ChatFormatting.AQUA),
+                        true
+                );
+            }
+        }
+
+        @SubscribeEvent
+        public static void onClientTick(TickEvent.ClientTickEvent event) {
+            if (event.phase != TickEvent.Phase.END) return;
+            Minecraft mc = Minecraft.getInstance();
+            if (mc.player == null) {
+                wasDead = false;
+                return;
+            }
+
+            boolean isDead = !mc.player.isAlive() || mc.player.getHealth() <= 0f;
+            if (isDead && !wasDead) {
+                String dim = mc.player.level().dimension().location().getPath();
+                WaypointManager.setLocalDeathFallback(mc.player.getX(), mc.player.getY(), mc.player.getZ(), dim);
+            }
+            wasDead = isDead;
+
+            if (!isDead) {
+                WaypointManager.tickAutoAdvance(mc.player);
             }
         }
     }
