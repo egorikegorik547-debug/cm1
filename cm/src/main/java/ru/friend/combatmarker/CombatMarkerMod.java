@@ -26,7 +26,7 @@ import org.lwjgl.glfw.GLFW;
 @Mod(CombatMarkerMod.MODID)
 public class CombatMarkerMod {
     public static final String MODID = "combatmarker";
-    private static final String PROTOCOL = "4";
+    private static final String PROTOCOL = "5";
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             new ResourceLocation(MODID, "main"),
             () -> PROTOCOL,
@@ -65,6 +65,7 @@ public class CombatMarkerMod {
     public static class ClientModEvents {
         public static KeyMapping OPEN_PARTY_KEY;
         public static KeyMapping QUICK_WAYPOINT_KEY;
+        public static KeyMapping OPEN_MAP_KEY;
 
         @SubscribeEvent
         public static void registerOverlays(RegisterGuiOverlaysEvent event) {
@@ -74,19 +75,26 @@ public class CombatMarkerMod {
         @SubscribeEvent
         public static void registerKeys(RegisterKeyMappingsEvent event) {
             OPEN_PARTY_KEY = new KeyMapping(
-                    "Открыть меню отряда, меток и настроек",
+                    "Открыть меню отряда, логов и настроек",
                     InputConstants.Type.KEYSYM,
                     GLFW.GLFW_KEY_P,
                     "Combat Marker"
             );
             QUICK_WAYPOINT_KEY = new KeyMapping(
-                    "Быстро поставить метку на координатах",
+                    "Быстро поставить общую метку",
                     InputConstants.Type.KEYSYM,
                     GLFW.GLFW_KEY_M,
                     "Combat Marker"
             );
+            OPEN_MAP_KEY = new KeyMapping(
+                    "Открыть тактическую карту мира",
+                    InputConstants.Type.KEYSYM,
+                    GLFW.GLFW_KEY_N,
+                    "Combat Marker"
+            );
             event.register(OPEN_PARTY_KEY);
             event.register(QUICK_WAYPOINT_KEY);
+            event.register(OPEN_MAP_KEY);
         }
     }
 
@@ -100,12 +108,15 @@ public class CombatMarkerMod {
             if (mc.player == null || mc.screen != null) return;
 
             if (ClientModEvents.OPEN_PARTY_KEY != null && ClientModEvents.OPEN_PARTY_KEY.consumeClick()) {
-                mc.setScreen(new PartyScreen());
+                mc.setScreen(new PartyScreen(0));
+            }
+            if (ClientModEvents.OPEN_MAP_KEY != null && ClientModEvents.OPEN_MAP_KEY.consumeClick()) {
+                mc.setScreen(new PartyScreen(1));
             }
             if (ClientModEvents.QUICK_WAYPOINT_KEY != null && ClientModEvents.QUICK_WAYPOINT_KEY.consumeClick()) {
                 WaypointManager.addHere("");
                 mc.player.displayClientMessage(
-                        Component.literal("📍 Метка сохранена на [" + (int) mc.player.getX() + ", " + (int) mc.player.getY() + ", " + (int) mc.player.getZ() + "]")
+                        Component.literal("📍 Метка поставлена на [" + (int) mc.player.getX() + ", " + (int) mc.player.getY() + ", " + (int) mc.player.getZ() + "]")
                                 .withStyle(ChatFormatting.AQUA),
                         true
                 );

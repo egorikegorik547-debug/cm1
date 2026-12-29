@@ -17,8 +17,9 @@ public class WaypointManager {
         public int color;
         public boolean isDeath;
         public boolean isServerGrave;
+        public boolean isShared;
 
-        public Waypoint(String id, String name, double x, double y, double z, String dimension, int color, boolean isDeath, boolean isServerGrave) {
+        public Waypoint(String id, String name, double x, double y, double z, String dimension, int color, boolean isDeath, boolean isServerGrave, boolean isShared) {
             this.id = id;
             this.name = name;
             this.x = x;
@@ -28,6 +29,7 @@ public class WaypointManager {
             this.color = color;
             this.isDeath = isDeath;
             this.isServerGrave = isServerGrave;
+            this.isShared = isShared;
         }
     }
 
@@ -43,46 +45,51 @@ public class WaypointManager {
         if (mc.player == null) return;
         Player p = mc.player;
         String dim = p.level().dimension().location().getPath();
+        addAtCoords(customName, p.getX(), p.getY(), p.getZ(), dim);
+    }
+
+    public static void addAtCoords(String customName, double x, double y, double z, String dim) {
         String name = (customName == null || customName.trim().isEmpty())
                 ? "Метка #" + (WAYPOINTS.size() + 1)
                 : customName.trim();
         int col = PALETTE[colorCycle % PALETTE.length];
         colorCycle++;
 
-        Waypoint wp = new Waypoint(UUID.randomUUID().toString(), name, p.getX(), p.getY(), p.getZ(), dim, col, false, false);
-        WAYPOINTS.add(wp);
-        save();
+        String id = UUID.randomUUID().toString();
+        if (PartyScreen.cachedData.inParty) {
+            CombatMarkerMod.CHANNEL.sendToServer(PartyActionPacket.addWaypoint(id, name, x, y, z, dim, col));
+        } else {
+            WAYPOINTS.add(new Waypoint(id, name, x, y, z, dim, col, false, false, false));
+            save();
+        }
     }
 
     public static void setLocalDeathFallback(double x, double y, double z, String dimension) {
         WAYPOINTS.removeIf(w -> w.id.equals("death_local"));
-        Waypoint deathWp = new Waypoint("death_local", "☠ Место смерти", x, y, z, dimension, 0xFF2A2A, true, false);
+        Waypoint deathWp = new Waypoint("death_local", "☠ Место смерти", x, y, z, dimension, 0xFF2A2A, true, false, false);
         WAYPOINTS.add(0, deathWp);
         save();
     }
 
-    public static void syncPartyGraves(List<SyncPartyPacket.GraveEntry> serverGraves, String selfName) {
-        Set<String> validIds = new HashSet<>();
+    public static void syncFromServer(List<SyncPartyPacket.GraveEntry> serverGraves,
+                                      List<SyncPartyPacket.SharedWaypointEntry> sharedWps,
+                                      List<String> serverRoute,
+                                      String selfName) {
+        Set<String> validGraveIds = new HashSet<>();
         boolean hasOwnServerGrave = false;
 
         for (SyncPartyPacket.GraveEntry g : serverGraves) {
             String wpId = "grave_" + g.graveId();
-            validIds.add(wpId);
+            validGraveIds.add(wpId);
             boolean isMine = g.ownerName().equalsIgnoreCase(selfName);
             if (isMine) hasOwnServerGrave = true;
 
             String label = isMine ? "🪦 Моя могила" : ("🪦 Могила: " + g.ownerName());
             int col = isMine ? 0xFF2A2A : 0xFF9F1C;
 
-            Waypoint existing = null;
-            for (Waypoint w : WAYPOINTS) {
-                if (w.id.equals(wpId)) {
-                    existing = w;
-                    break;
-                }
-            }
+            Waypoint existing = findById(wpId);
             if (existing == null) {
-                WAYPOINTS.add(0, new Waypoint(wpId, label, g.x(), g.y(), g.z(), g.dimension(), col, true, true));
+                WAYPOINTS.add(0, new Waypoint(wpId, label, g.x(), g.y(), g.z(), g.dimension(), col, true, true, false));
             } else {
                 existing.name = label;
                 existing.x = g.x();
@@ -95,21 +102,62 @@ public class WaypointManager {
         if (hasOwnServerGrave) {
             WAYPOINTS.removeIf(w -> w.id.equals("death_local"));
         }
+        WAYPOINTS.removeIf(w -> w.isServerGrave && !validGraveIds.contains(w.id));
 
-        boolean removed = WAYPOINTS.removeIf(w -> w.isServerGrave && !validIds.contains(w.id));
-        if (removed) {
-            ROUTE_IDS.removeIf(id -> WAYPOINTS.stream().noneMatch(w -> w.id.equals(id)));
-            PartyScreen.needsRebuild = true;
+        // Синхронизируем общие метки отряда
+        Set<String> validSharedIds = new HashSet<>();
+        for (SyncPartyPacket.SharedWaypointEntry sw : sharedWps) {
+            validSharedIds.add(sw.id());
+            Waypoint existing = findById(sw.id());
+            String fullTitle = sw.name() + " (" + sw.author() + ")";
+            if (existing == null) {
+                WAYPOINTS.add(new Waypoint(sw.id(), fullTitle, sw.x(), sw.y(), sw.z(), sw.dimension(), sw.color(), false, false, true));
+            } else {
+                existing.name = fullTitle;
+                existing.x = sw.x();
+                existing.y = sw.y();
+                existing.z = sw.z();
+                existing.dimension = sw.dimension();
+                existing.color = sw.color();
+            }
         }
+        WAYPOINTS.removeIf(w -> w.isShared && !validSharedIds.contains(w.id));
+
+        // Если игрок в пати — маршрут общий для всей команды
+        if (PartyScreen.cachedData.inParty) {
+            ROUTE_IDS.clear();
+            ROUTE_IDS.addAll(serverRoute);
+        }
+        ROUTE_IDS.removeIf(id -> findById(id) == null);
+    }
+
+    public static Waypoint findById(String id) {
+        for (Waypoint w : WAYPOINTS) {
+            if (w.id.equals(id)) return w;
+        }
+        return null;
     }
 
     public static void removeWaypoint(String id) {
+        Waypoint target = findById(id);
+        if (target != null && target.isShared && PartyScreen.cachedData.inParty) {
+            CombatMarkerMod.CHANNEL.sendToServer(PartyActionPacket.removeWaypoint(id));
+            return;
+        }
         WAYPOINTS.removeIf(w -> w.id.equals(id));
-        ROUTE_IDS.remove(id);
-        save();
+        if (PartyScreen.cachedData.inParty && ROUTE_IDS.contains(id)) {
+            CombatMarkerMod.CHANNEL.sendToServer(PartyActionPacket.toggleRoute(id));
+        } else {
+            ROUTE_IDS.remove(id);
+            save();
+        }
     }
 
     public static void toggleInRoute(String id) {
+        if (PartyScreen.cachedData.inParty) {
+            CombatMarkerMod.CHANNEL.sendToServer(PartyActionPacket.toggleRoute(id));
+            return;
+        }
         if (ROUTE_IDS.contains(id)) {
             ROUTE_IDS.remove(id);
         } else {
@@ -119,6 +167,10 @@ public class WaypointManager {
     }
 
     public static void clearRoute() {
+        if (PartyScreen.cachedData.inParty) {
+            CombatMarkerMod.CHANNEL.sendToServer(PartyActionPacket.clearRoute());
+            return;
+        }
         ROUTE_IDS.clear();
         save();
     }
@@ -126,11 +178,9 @@ public class WaypointManager {
     public static List<Waypoint> getActiveRoute(String currentDimension) {
         List<Waypoint> res = new ArrayList<>();
         for (String id : ROUTE_IDS) {
-            for (Waypoint w : WAYPOINTS) {
-                if (w.id.equals(id) && w.dimension.equals(currentDimension)) {
-                    res.add(w);
-                    break;
-                }
+            Waypoint w = findById(id);
+            if (w != null && w.dimension.equals(currentDimension)) {
+                res.add(w);
             }
         }
         return res;
@@ -145,8 +195,12 @@ public class WaypointManager {
         Waypoint next = route.get(0);
         double dist = Math.hypot(next.x - player.getX(), next.z - player.getZ());
         if (dist < 5.0 && Math.abs(next.y - player.getY()) < 6.0) {
-            ROUTE_IDS.remove(next.id);
-            save();
+            if (PartyScreen.cachedData.inParty) {
+                CombatMarkerMod.CHANNEL.sendToServer(PartyActionPacket.toggleRoute(next.id));
+            } else {
+                ROUTE_IDS.remove(next.id);
+                save();
+            }
         }
     }
 
@@ -156,11 +210,12 @@ public class WaypointManager {
             List<String> lines = new ArrayList<>();
             List<String> persistentRoute = new ArrayList<>();
             for (String rId : ROUTE_IDS) {
-                if (!rId.startsWith("grave_")) persistentRoute.add(rId);
+                Waypoint w = findById(rId);
+                if (w != null && !w.isServerGrave && !w.isShared) persistentRoute.add(rId);
             }
             lines.add("ROUTE=" + String.join(",", persistentRoute));
             for (Waypoint w : WAYPOINTS) {
-                if (w.isServerGrave) continue;
+                if (w.isServerGrave || w.isShared) continue;
                 String safeName = w.name.replace("|", "/");
                 lines.add(String.join("|",
                         w.id,
@@ -202,11 +257,12 @@ public class WaypointManager {
                             parts[5],
                             Integer.parseInt(parts[6]),
                             Boolean.parseBoolean(parts[7]),
+                            false,
                             false
                     ));
                 }
             }
-            ROUTE_IDS.removeIf(id -> WAYPOINTS.stream().noneMatch(w -> w.id.equals(id)));
+            ROUTE_IDS.removeIf(id -> findById(id) == null);
         } catch (Exception ignored) {}
     }
 }

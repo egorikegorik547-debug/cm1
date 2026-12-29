@@ -43,11 +43,7 @@ public class CombatHudOverlay implements IGuiOverlay {
         lastFrameTime = now;
 
         if (ClientConfig.showPartyHud) {
-            renderPartyMiniHud(g, mc);
-        }
-
-        if (ClientConfig.showRadar) {
-            renderTacticalRadar(g, mc, now, screenWidth);
+            renderPartyMiniHud(g, mc, now);
         }
 
         if (ClientConfig.showRouteCompass && clientTicksLeft <= 0) {
@@ -229,25 +225,27 @@ public class CombatHudOverlay implements IGuiOverlay {
         return "↓";
     }
 
-    private static void renderPartyMiniHud(GuiGraphics g, Minecraft mc) {
+    // Расширенный виджет отряда: ХП, Броня, Голод, Тотемы, Боевой статус и Координаты
+    private static void renderPartyMiniHud(GuiGraphics g, Minecraft mc, long now) {
         if (!PartyScreen.cachedData.inParty || PartyScreen.cachedData.members.isEmpty() || mc.player == null) return;
 
         ClientConfig.Theme theme = ClientConfig.getTheme();
         int startX = ClientConfig.partyHudX;
         int startY = ClientConfig.partyHudY;
 
-        g.drawString(mc.font, "⚔ ОТРЯД [P]", startX, startY - 11, (0xEE << 24) | theme.secondary, true);
+        g.drawString(mc.font, "⚔ ОТРЯД [P] • КАРТА [N]", startX, startY - 11, (0xEE << 24) | theme.secondary, true);
 
         String myDim = mc.player.level().dimension().location().getPath();
-        int cardH = ClientConfig.showCoords ? 30 : 21;
-        int cardW = 148;
+        boolean showStatsLine = ClientConfig.showArmorAndFood || ClientConfig.showTotems;
+        int cardH = 21 + (showStatsLine ? 10 : 0) + (ClientConfig.showCoords ? 10 : 0);
+        int cardW = 160;
 
         int idx = 0;
         for (SyncPartyPacket.PlayerEntry member : PartyScreen.cachedData.members) {
             int rowY = startY + idx * (cardH + 4);
 
-            g.fill(startX, rowY, startX + cardW, rowY + cardH, 0xB80E121B);
-            int stripeCol = member.isLeader() ? 0xFFFFD166 : ((0xFF << 24) | theme.positive);
+            g.fill(startX, rowY, startX + cardW, rowY + cardH, 0xC40E121B);
+            int stripeCol = member.inCombat() ? 0xFFFF2A2A : (member.isLeader() ? 0xFFFFD166 : ((0xFF << 24) | theme.positive));
             g.fill(startX, rowY, startX + 2, rowY + cardH, stripeCol);
 
             if (mc.getConnection() != null) {
@@ -257,8 +255,9 @@ public class CombatHudOverlay implements IGuiOverlay {
                 }
             }
 
-            String name = (member.isLeader() ? "★ " : "") + member.name();
-            g.drawString(mc.font, name, startX + 23, rowY + 3, 0xFFFFFFFF, true);
+            String combatTag = (member.inCombat() && ((now / 250L) % 2 == 0)) ? "⚔ " : "";
+            String name = combatTag + (member.isLeader() ? "★ " : "") + member.name();
+            g.drawString(mc.font, name, startX + 23, rowY + 3, member.inCombat() ? 0xFFFF758F : 0xFFFFFFFF, true);
 
             String hpText = String.format("%.0f❤", member.health());
             int hpTextCol = member.health() <= 6.0f ? 0xFFFF595E : 0xFF90BE6D;
@@ -269,6 +268,20 @@ public class CombatHudOverlay implements IGuiOverlay {
             g.fill(startX + 23, rowY + 14, startX + 23 + hpBarW, rowY + 17, 0x44FFFFFF);
             int hpCol = hpRatio > 0.5f ? ((0xFF << 24) | theme.positive) : (hpRatio > 0.25f ? 0xFFFFD166 : 0xFFEF476F);
             g.fill(startX + 23, rowY + 14, startX + 23 + (int) (hpBarW * hpRatio), rowY + 17, hpCol);
+
+            int nextY = rowY + 20;
+            if (showStatsLine) {
+                StringBuilder sb = new StringBuilder();
+                if (ClientConfig.showArmorAndFood) {
+                    sb.append("🛡").append(member.armor()).append("  🍗").append(member.food());
+                }
+                if (ClientConfig.showTotems) {
+                    if (sb.length() > 0) sb.append("  ");
+                    sb.append("🗿").append(member.totems());
+                }
+                g.drawString(mc.font, sb.toString(), startX + 6, nextY, 0xFFFFD166, false);
+                nextY += 10;
+            }
 
             if (ClientConfig.showCoords) {
                 String coordsStr;
@@ -281,155 +294,10 @@ public class CombatHudOverlay implements IGuiOverlay {
                     String distPart = ClientConfig.showDistance ? String.format(" [%dм]", (int) dist) : "";
                     coordsStr = String.format("%d, %d, %d%s", (int) member.x(), (int) member.y(), (int) member.z(), distPart);
                 }
-                g.drawString(mc.font, coordsStr, startX + 6, rowY + 20, 0xFFA8DADC, false);
+                g.drawString(mc.font, coordsStr, startX + 6, nextY, 0xFFA8DADC, false);
             }
 
             idx++;
-        }
-    }
-
-    private static void renderTacticalRadar(GuiGraphics g, Minecraft mc, long now, int screenWidth) {
-        if (mc.player == null) return;
-        String myDim = mc.player.level().dimension().location().getPath();
-
-        boolean hasTeam = PartyScreen.cachedData.inParty && PartyScreen.cachedData.members.size() > 1;
-        boolean hasWps = ClientConfig.showWaypointsOnRadar && WaypointManager.WAYPOINTS.stream().anyMatch(w -> w.dimension.equals(myDim));
-        if (!hasTeam && !hasWps) return;
-
-        ClientConfig.Theme theme = ClientConfig.getTheme();
-        int size = 106;
-        int rx = screenWidth - size - ClientConfig.radarOffsetX;
-        int ry = ClientConfig.radarOffsetY;
-        int cx = rx + size / 2;
-        int cy = ry + size / 2;
-
-        int borderCol = (0xEE << 24) | theme.primary;
-        int subCol = (0x44 << 24) | theme.secondary;
-
-        g.fill(rx - 1, ry - 1, rx + size + 1, ry + size + 1, borderCol);
-        g.fill(rx, ry, rx + size, ry + size, 0xD40B0E16);
-
-        g.fill(cx, ry + 2, cx + 1, ry + size - 2, subCol);
-        g.fill(rx + 2, cy, rx + size - 2, cy + 1, subCol);
-
-        double scanAngle = (now % 3200L) / 3200.0 * Math.PI * 2.0;
-        for (int step = 2; step < size / 2 - 2; step += 2) {
-            int lx = cx + (int) (Math.cos(scanAngle) * step);
-            int ly = cy + (int) (Math.sin(scanAngle) * step);
-            g.fill(lx, ly, lx + 2, ly + 2, (0x55 << 24) | theme.secondary);
-        }
-
-        double yawRad = Math.toRadians(mc.player.getYRot());
-        double cosYaw = Math.cos(yawRad);
-        double sinYaw = Math.sin(yawRad);
-        double maxRange = Math.max(30.0, ClientConfig.radarRange);
-        double halfSize = (size / 2.0) - 9.0;
-
-        if (ClientConfig.showWaypointsOnRadar) {
-            List<WaypointManager.Waypoint> route = WaypointManager.getActiveRoute(myDim);
-            int prevPx = cx;
-            int prevPy = cy;
-            for (int i = 0; i < route.size(); i++) {
-                WaypointManager.Waypoint wp = route.get(i);
-                int[] pt = projectPoint(wp.x - mc.player.getX(), wp.z - mc.player.getZ(), cosYaw, sinYaw, maxRange, halfSize, cx, cy);
-                int lineCol = (i == 0) ? 0xFFFFD166 : ((0xCC << 24) | theme.secondary);
-                drawLine(g, prevPx, prevPy, pt[0], pt[1], lineCol);
-                prevPx = pt[0];
-                prevPy = pt[1];
-            }
-
-            for (WaypointManager.Waypoint wp : WaypointManager.WAYPOINTS) {
-                if (!wp.dimension.equals(myDim)) continue;
-                int[] pt = projectPoint(wp.x - mc.player.getX(), wp.z - mc.player.getZ(), cosYaw, sinYaw, maxRange, halfSize, cx, cy);
-                int px = pt[0];
-                int py = pt[1];
-
-                if (wp.isDeath) {
-                    double pulse = (Math.sin(now / 150.0) + 1.0) / 2.0;
-                    int baseRgb = wp.color & 0xFFFFFF;
-                    int gCol = ((int) (180 + pulse * 75) << 24) | baseRgb;
-                    g.fill(px - 3, py - 4, px + 4, py + 3, 0xFF000000);
-                    g.fill(px - 2, py - 3, px + 3, py + 2, gCol);
-                    g.fill(px - 4, py + 2, px + 5, py + 4, gCol);
-                } else {
-                    int wCol = (0xFF << 24) | (wp.color & 0xFFFFFF);
-                    g.fill(px - 3, py - 3, px + 4, py + 4, 0xFF000000);
-                    g.fill(px - 2, py - 2, px + 3, py + 3, wCol);
-                }
-
-                double dist = Math.hypot(wp.x - mc.player.getX(), wp.z - mc.player.getZ());
-                String shortName = wp.isDeath ? (wp.name.replace("🪦 ", "") + " " + (int) dist + "м") : wp.name;
-                g.pose().pushPose();
-                g.pose().scale(0.68f, 0.68f, 1.0f);
-                int tx = (int) ((px - mc.font.width(shortName) * 0.34f) / 0.68f);
-                int ty = (int) ((py + 5) / 0.68f);
-                g.drawString(mc.font, shortName, tx, ty, wp.isDeath ? 0xFFFFB703 : 0xFFE2E8F0, true);
-                g.pose().popPose();
-            }
-        }
-
-        if (PartyScreen.cachedData.inParty) {
-            for (SyncPartyPacket.PlayerEntry member : PartyScreen.cachedData.members) {
-                if (member.uuid().equals(mc.player.getUUID())) continue;
-                if (!myDim.equals(member.dimension())) continue;
-
-                double dx = member.x() - mc.player.getX();
-                double dz = member.z() - mc.player.getZ();
-                int[] pt = projectPoint(dx, dz, cosYaw, sinYaw, maxRange, halfSize, cx, cy);
-                int px = pt[0];
-                int py = pt[1];
-
-                boolean drewFace = false;
-                if (mc.getConnection() != null) {
-                    PlayerInfo info = mc.getConnection().getPlayerInfo(member.uuid());
-                    if (info != null) {
-                        PlayerFaceRenderer.draw(g, info.getSkinLocation(), px - 5, py - 5, 10);
-                        drewFace = true;
-                    }
-                }
-                if (!drewFace) {
-                    g.fill(px - 3, py - 3, px + 3, py + 3, (0xFF << 24) | theme.positive);
-                }
-
-                double dist = Math.hypot(dx, dz);
-                String tag = member.name() + " " + (int) dist + "м";
-                g.pose().pushPose();
-                g.pose().scale(0.75f, 0.75f, 1.0f);
-                int tx = (int) ((px - mc.font.width(tag) * 0.375f) / 0.75f);
-                int ty = (int) ((py + 7) / 0.75f);
-                g.drawString(mc.font, tag, tx, ty, 0xFFF1FAEE, true);
-                g.pose().popPose();
-            }
-        }
-
-        g.fill(cx - 2, cy - 2, cx + 3, cy + 3, 0xFFFFFFFF);
-        g.fill(cx, cy - 4, cx + 1, cy - 2, 0xFFFFD166);
-
-        g.drawCenteredString(mc.font, "РАДАР (" + ClientConfig.radarRange + "м)", cx, ry + size + 3, (0xCC << 24) | theme.secondary);
-    }
-
-    private static int[] projectPoint(double dx, double dz, double cosYaw, double sinYaw, double maxRange, double halfSize, int cx, int cy) {
-        double right = -dx * cosYaw - dz * sinYaw;
-        double forward = -dx * sinYaw + dz * cosYaw;
-
-        double dist = Math.hypot(right, forward);
-        if (dist > maxRange && dist > 0.001) {
-            double k = maxRange / dist;
-            right *= k;
-            forward *= k;
-        }
-        int px = cx + (int) ((right / maxRange) * halfSize);
-        int py = cy - (int) ((forward / maxRange) * halfSize);
-        return new int[]{ px, py };
-    }
-
-    private static void drawLine(GuiGraphics g, int x0, int y0, int x1, int y1, int color) {
-        int steps = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0));
-        if (steps == 0) return;
-        for (int i = 0; i <= steps; i += 2) {
-            int px = x0 + (x1 - x0) * i / steps;
-            int py = y0 + (y1 - y0) * i / steps;
-            g.fill(px, py, px + 2, py + 2, color);
         }
     }
 }

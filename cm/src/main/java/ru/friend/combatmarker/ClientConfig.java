@@ -34,17 +34,14 @@ public class ClientConfig {
     public static boolean showPartyHud = true;
     public static boolean showCoords = true;
     public static boolean showDistance = true;
-    public static boolean showRadar = true;
-    public static boolean showWaypointsOnRadar = true;
+    public static boolean showArmorAndFood = true;
+    public static boolean showTotems = true;
     public static boolean showRouteCompass = true;
 
     public static int combatOffsetX = 0;
     public static int combatOffsetY = 14;
     public static int partyHudX = 8;
-    public static int partyHudY = 60;
-    public static int radarOffsetX = 10;
-    public static int radarOffsetY = 10;
-    public static int radarRange = 150;
+    public static int partyHudY = 55;
 
     private static final Path CONFIG_PATH = Paths.get("config", "combatmarker_client.properties");
 
@@ -67,16 +64,13 @@ public class ClientConfig {
         showPartyHud = true;
         showCoords = true;
         showDistance = true;
-        showRadar = true;
-        showWaypointsOnRadar = true;
+        showArmorAndFood = true;
+        showTotems = true;
         showRouteCompass = true;
         combatOffsetX = 0;
         combatOffsetY = 14;
         partyHudX = 8;
-        partyHudY = 60;
-        radarOffsetX = 10;
-        radarOffsetY = 10;
-        radarRange = 150;
+        partyHudY = 55;
         save();
     }
 
@@ -96,16 +90,13 @@ public class ClientConfig {
             showPartyHud = Boolean.parseBoolean(p.getProperty("showPartyHud", "true"));
             showCoords = Boolean.parseBoolean(p.getProperty("showCoords", "true"));
             showDistance = Boolean.parseBoolean(p.getProperty("showDistance", "true"));
-            showRadar = Boolean.parseBoolean(p.getProperty("showRadar", "true"));
-            showWaypointsOnRadar = Boolean.parseBoolean(p.getProperty("showWaypointsOnRadar", "true"));
+            showArmorAndFood = Boolean.parseBoolean(p.getProperty("showArmorAndFood", "true"));
+            showTotems = Boolean.parseBoolean(p.getProperty("showTotems", "true"));
             showRouteCompass = Boolean.parseBoolean(p.getProperty("showRouteCompass", "true"));
             combatOffsetX = Integer.parseInt(p.getProperty("combatOffsetX", "0"));
             combatOffsetY = Integer.parseInt(p.getProperty("combatOffsetY", "14"));
             partyHudX = Integer.parseInt(p.getProperty("partyHudX", "8"));
-            partyHudY = Integer.parseInt(p.getProperty("partyHudY", "60"));
-            radarOffsetX = Integer.parseInt(p.getProperty("radarOffsetX", "10"));
-            radarOffsetY = Integer.parseInt(p.getProperty("radarOffsetY", "10"));
-            radarRange = Integer.parseInt(p.getProperty("radarRange", "150"));
+            partyHudY = Integer.parseInt(p.getProperty("partyHudY", "55"));
         } catch (Exception ignored) {}
     }
 
@@ -121,16 +112,13 @@ public class ClientConfig {
             p.setProperty("showPartyHud", String.valueOf(showPartyHud));
             p.setProperty("showCoords", String.valueOf(showCoords));
             p.setProperty("showDistance", String.valueOf(showDistance));
-            p.setProperty("showRadar", String.valueOf(showRadar));
-            p.setProperty("showWaypointsOnRadar", String.valueOf(showWaypointsOnRadar));
+            p.setProperty("showArmorAndFood", String.valueOf(showArmorAndFood));
+            p.setProperty("showTotems", String.valueOf(showTotems));
             p.setProperty("showRouteCompass", String.valueOf(showRouteCompass));
             p.setProperty("combatOffsetX", String.valueOf(combatOffsetX));
             p.setProperty("combatOffsetY", String.valueOf(combatOffsetY));
             p.setProperty("partyHudX", String.valueOf(partyHudX));
             p.setProperty("partyHudY", String.valueOf(partyHudY));
-            p.setProperty("radarOffsetX", String.valueOf(radarOffsetX));
-            p.setProperty("radarOffsetY", String.valueOf(radarOffsetY));
-            p.setProperty("radarRange", String.valueOf(radarRange));
             try (OutputStream out = Files.newOutputStream(CONFIG_PATH)) {
                 p.store(out, "Combat Marker Client Settings");
             }

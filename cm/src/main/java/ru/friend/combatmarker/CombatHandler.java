@@ -30,6 +30,11 @@ public class CombatHandler {
     private static final ResourceLocation GRAVESTONE_BLOCK_ID = new ResourceLocation("gravestone", "gravestone");
     private int partySyncCounter = 0;
 
+    public static boolean isInCombat(UUID playerId) {
+        Integer t = TIMERS.get(playerId);
+        return t != null && t > 0;
+    }
+
     @SubscribeEvent
     public void onServerTick(TickEvent.ServerTickEvent event) {
         if (event.phase != TickEvent.Phase.END) return;
@@ -71,28 +76,33 @@ public class CombatHandler {
                 event.setCanceled(true);
                 return;
             }
-            tagPlayer(victimPlayer);
-            tagPlayer(attackerPlayer);
+            tagPlayer(victimPlayer, "PvP: " + attackerPlayer.getName().getString());
+            tagPlayer(attackerPlayer, "PvP: " + victimPlayer.getName().getString());
+            PartyManager.recordCombatDamage(attackerPlayer, victimPlayer.getName().getString(), event.getAmount(), true);
+            PartyManager.recordCombatDamage(victimPlayer, attackerPlayer.getName().getString(), event.getAmount(), false);
             return;
         }
 
         if (attacker instanceof ServerPlayer attackerPlayer && victim instanceof Enemy) {
-            tagPlayer(attackerPlayer);
+            tagPlayer(attackerPlayer, "Моб: " + victim.getDisplayName().getString());
+            PartyManager.recordCombatDamage(attackerPlayer, victim.getDisplayName().getString(), event.getAmount(), true);
             return;
         }
 
         if (victim instanceof ServerPlayer victimPlayer && attacker instanceof Enemy) {
-            tagPlayer(victimPlayer);
+            tagPlayer(victimPlayer, "Моб: " + attacker.getDisplayName().getString());
+            PartyManager.recordCombatDamage(victimPlayer, attacker.getDisplayName().getString(), event.getAmount(), false);
         }
     }
 
-    private void tagPlayer(ServerPlayer player) {
+    private void tagPlayer(ServerPlayer player, String reason) {
         boolean wasOut = !TIMERS.containsKey(player.getUUID());
         TIMERS.put(player.getUUID(), COMBAT_DURATION_TICKS);
         syncToClient(player, COMBAT_DURATION_TICKS);
         if (wasOut) {
             player.sendSystemMessage(Component.literal("⚔ Вы вступили в бой! Не выходите из игры 15 сек.")
                     .withStyle(ChatFormatting.RED));
+            PartyManager.addCombatLog(player.getName().getString() + " вступил в бой (" + reason + ")");
         }
     }
 
@@ -124,6 +134,10 @@ public class CombatHandler {
             if (TIMERS.remove(player.getUUID()) != null) {
                 syncToClient(player, 0);
             }
+            String killerName = event.getSource().getEntity() != null
+                    ? event.getSource().getEntity().getDisplayName().getString()
+                    : event.getSource().getMsgId();
+            PartyManager.recordDeathStat(player, killerName);
 
             if (player.level() instanceof ServerLevel serverLevel && player.getServer() != null) {
                 BlockPos deathPos = player.blockPosition();
@@ -180,6 +194,7 @@ public class CombatHandler {
             PartyManager.handleLogout(player);
             Integer left = TIMERS.remove(player.getUUID());
             if (left != null && left > 0) {
+                PartyManager.addCombatLog("☠ " + player.getName().getString() + " ЛИВНУЛ В БОЮ и был казнён!");
                 if (player.getServer() != null) {
                     player.getServer().getPlayerList().broadcastSystemMessage(
                             Component.literal("☠ Игрок " + player.getName().getString() + " вышел во время боя и погиб!")

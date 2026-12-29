@@ -12,10 +12,14 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
 import net.minecraftforge.network.PacketDistributor;
 import net.minecraftforge.registries.ForgeRegistries;
 
+import java.time.LocalTime;
+import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -24,6 +28,8 @@ public class PartyManager {
     public static class Party {
         public UUID leader;
         public final List<UUID> members = new ArrayList<>();
+        public final List<SyncPartyPacket.SharedWaypointEntry> sharedWaypoints = new CopyOnWriteArrayList<>();
+        public final List<String> sharedRoute = new CopyOnWriteArrayList<>();
 
         public Party(UUID leader) {
             this.leader = leader;
@@ -49,14 +55,77 @@ public class PartyManager {
         }
     }
 
+    public static class PlayerStats {
+        public float damageDealt = 0f;
+        public float damageTaken = 0f;
+        public int deaths = 0;
+    }
+
     private static final Map<UUID, Party> PLAYER_PARTY = new ConcurrentHashMap<>();
     private static final Map<UUID, UUID> PENDING_INVITES = new ConcurrentHashMap<>();
     private static final List<ServerGrave> ACTIVE_GRAVES = new CopyOnWriteArrayList<>();
+    private static final List<String> COMBAT_LOGS = new CopyOnWriteArrayList<>();
+    private static final Map<UUID, PlayerStats> STATS_MAP = new ConcurrentHashMap<>();
     private static final ResourceLocation GRAVESTONE_ID = new ResourceLocation("gravestone", "gravestone");
+    private static final DateTimeFormatter TIME_FMT = DateTimeFormatter.ofPattern("HH:mm:ss");
 
     public static boolean areInSameParty(UUID a, UUID b) {
         Party pA = PLAYER_PARTY.get(a);
         return pA != null && pA == PLAYER_PARTY.get(b);
+    }
+
+    public static void addCombatLog(String text) {
+        String line = "[" + LocalTime.now().format(TIME_FMT) + "] " + text;
+        COMBAT_LOGS.add(0, line);
+        while (COMBAT_LOGS.size() > 35) {
+            COMBAT_LOGS.remove(COMBAT_LOGS.size() - 1);
+        }
+    }
+
+    public static void recordCombatDamage(ServerPlayer player, String targetName, float amount, boolean dealt) {
+        PlayerStats st = STATS_MAP.computeIfAbsent(player.getUUID(), k -> new PlayerStats());
+        if (dealt) st.damageDealt += amount;
+        else st.damageTaken += amount;
+    }
+
+    public static void recordDeathStat(ServerPlayer player, String killer) {
+        PlayerStats st = STATS_MAP.computeIfAbsent(player.getUUID(), k -> new PlayerStats());
+        st.deaths++;
+        addCombatLog("💀 " + player.getName().getString() + " погиб от " + killer);
+    }
+
+    public static void addSharedWaypoint(ServerPlayer actor, String id, String name, double x, double y, double z, String dim, int color) {
+        Party party = PLAYER_PARTY.get(actor.getUUID());
+        if (party == null) return;
+        party.sharedWaypoints.add(new SyncPartyPacket.SharedWaypointEntry(id, name, actor.getName().getString(), x, y, z, dim, color));
+        broadcastParty(actor.getServer(), party, "📍 " + actor.getName().getString() + " поставил общую метку: " + name, ChatFormatting.AQUA);
+        syncAllPlayers(actor.getServer());
+    }
+
+    public static void removeSharedWaypoint(ServerPlayer actor, String id) {
+        Party party = PLAYER_PARTY.get(actor.getUUID());
+        if (party == null) return;
+        party.sharedWaypoints.removeIf(w -> w.id().equals(id));
+        party.sharedRoute.remove(id);
+        syncAllPlayers(actor.getServer());
+    }
+
+    public static void toggleSharedRoute(ServerPlayer actor, String id) {
+        Party party = PLAYER_PARTY.get(actor.getUUID());
+        if (party == null) return;
+        if (party.sharedRoute.contains(id)) {
+            party.sharedRoute.remove(id);
+        } else {
+            party.sharedRoute.add(id);
+        }
+        syncAllPlayers(actor.getServer());
+    }
+
+    public static void clearSharedRoute(ServerPlayer actor) {
+        Party party = PLAYER_PARTY.get(actor.getUUID());
+        if (party == null) return;
+        party.sharedRoute.clear();
+        syncAllPlayers(actor.getServer());
     }
 
     public static void recordGrave(ServerPlayer deadPlayer, double x, double y, double z, String dimension) {
@@ -106,9 +175,7 @@ public class PartyManager {
         if (server == null) return;
         cleanupMissingGraves(server);
         for (ServerPlayer sp : server.getPlayerList().getPlayers()) {
-            if (PLAYER_PARTY.containsKey(sp.getUUID()) || !ACTIVE_GRAVES.isEmpty()) {
-                syncForPlayer(sp);
-            }
+            syncForPlayer(sp);
         }
     }
 
@@ -215,6 +282,40 @@ public class PartyManager {
         leaveOrKick(player, player.getUUID());
     }
 
+    private static int countTotems(ServerPlayer p) {
+        int count = 0;
+        for (int i = 0; i < p.getInventory().getContainerSize(); i++) {
+            ItemStack st = p.getInventory().getItem(i);
+            if (st.is(Items.TOTEM_OF_UNDYING)) {
+                count += st.getCount();
+            }
+        }
+        return count;
+    }
+
+    private static SyncPartyPacket.PlayerEntry buildEntry(ServerPlayer p, boolean isLeader) {
+        String dim = p.level().dimension().location().getPath();
+        PlayerStats st = STATS_MAP.computeIfAbsent(p.getUUID(), k -> new PlayerStats());
+        return new SyncPartyPacket.PlayerEntry(
+                p.getUUID(),
+                p.getName().getString(),
+                isLeader,
+                p.getHealth(),
+                p.getMaxHealth(),
+                p.getArmorValue(),
+                p.getFoodData().getFoodLevel(),
+                countTotems(p),
+                CombatHandler.isInCombat(p.getUUID()),
+                p.getX(),
+                p.getY(),
+                p.getZ(),
+                dim,
+                st.damageDealt,
+                st.damageTaken,
+                st.deaths
+        );
+    }
+
     public static void syncForPlayer(ServerPlayer player) {
         MinecraftServer server = player.getServer();
         if (server == null) return;
@@ -228,11 +329,7 @@ public class PartyManager {
             for (UUID id : party.members) {
                 ServerPlayer p = server.getPlayerList().getPlayer(id);
                 if (p != null) {
-                    String dim = p.level().dimension().location().getPath();
-                    membersList.add(new SyncPartyPacket.PlayerEntry(
-                            id, p.getName().getString(), id.equals(party.leader),
-                            p.getHealth(), p.getMaxHealth(), p.getX(), p.getY(), p.getZ(), dim
-                    ));
+                    membersList.add(buildEntry(p, id.equals(party.leader)));
                 }
             }
         }
@@ -240,11 +337,7 @@ public class PartyManager {
         List<SyncPartyPacket.PlayerEntry> onlineList = new ArrayList<>();
         for (ServerPlayer p : server.getPlayerList().getPlayers()) {
             if (!p.getUUID().equals(player.getUUID()) && !PLAYER_PARTY.containsKey(p.getUUID())) {
-                String dim = p.level().dimension().location().getPath();
-                onlineList.add(new SyncPartyPacket.PlayerEntry(
-                        p.getUUID(), p.getName().getString(), false,
-                        p.getHealth(), p.getMaxHealth(), p.getX(), p.getY(), p.getZ(), dim
-                ));
+                onlineList.add(buildEntry(p, false));
             }
         }
 
@@ -257,6 +350,10 @@ public class PartyManager {
             }
         }
 
+        List<SyncPartyPacket.SharedWaypointEntry> sharedWps = party != null ? new ArrayList<>(party.sharedWaypoints) : Collections.emptyList();
+        List<String> sharedRoute = party != null ? new ArrayList<>(party.sharedRoute) : Collections.emptyList();
+        List<String> logsCopy = new ArrayList<>(COMBAT_LOGS);
+
         String inviterName = "";
         UUID inviterId = PENDING_INVITES.get(player.getUUID());
         if (inviterId != null) {
@@ -265,7 +362,7 @@ public class PartyManager {
         }
 
         CombatMarkerMod.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),
-                new SyncPartyPacket(inParty, isLeader, inviterName, membersList, onlineList, visibleGraves));
+                new SyncPartyPacket(inParty, isLeader, inviterName, membersList, onlineList, visibleGraves, sharedWps, sharedRoute, logsCopy));
     }
 
     private static void broadcastParty(MinecraftServer server, Party party, String msg, ChatFormatting color) {
