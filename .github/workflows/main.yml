@@ -29,8 +29,6 @@ jobs:
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-root-directory: ./cm
 
       - name: Build Mod JAR
         run: ./gradlew build
@@ -39,4 +37,4 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: combatmarker-1.20.1
-          path: cm/build/libs/combatmarker-*.jar
+          path: cm/build/libs/*.jar
