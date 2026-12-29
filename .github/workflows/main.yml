@@ -22,8 +22,10 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Grant execute permission for gradlew
-        run: chmod +x gradlew
+      - name: Fix UTF-8 BOM and permissions
+        run: |
+          chmod +x gradlew
+          find src -type f -exec sed -i '1s/^\xEF\xBB\xBF//' {} +
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
