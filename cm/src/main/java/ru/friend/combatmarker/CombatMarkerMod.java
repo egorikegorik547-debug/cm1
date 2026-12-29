@@ -1,0 +1,87 @@
+﻿package ru.friend.combatmarker;
+
+import com.mojang.blaze3d.platform.InputConstants;
+import net.minecraft.client.KeyMapping;
+import net.minecraft.client.Minecraft;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraftforge.api.distmarker.Dist;
+import net.minecraftforge.client.event.InputEvent;
+import net.minecraftforge.client.event.RegisterGuiOverlaysEvent;
+import net.minecraftforge.client.event.RegisterKeyMappingsEvent;
+import net.minecraftforge.common.MinecraftForge;
+import net.minecraftforge.event.RegisterCommandsEvent;
+import net.minecraftforge.eventbus.api.IEventBus;
+import net.minecraftforge.eventbus.api.SubscribeEvent;
+import net.minecraftforge.fml.common.Mod;
+import net.minecraftforge.fml.event.lifecycle.FMLCommonSetupEvent;
+import net.minecraftforge.fml.javafmlmod.FMLJavaModLoadingContext;
+import net.minecraftforge.network.NetworkRegistry;
+import net.minecraftforge.network.simple.SimpleChannel;
+import org.lwjgl.glfw.GLFW;
+
+@Mod(CombatMarkerMod.MODID)
+public class CombatMarkerMod {
+    public static final String MODID = "combatmarker";
+    private static final String PROTOCOL = "1";
+    public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
+            new ResourceLocation(MODID, "main"),
+            () -> PROTOCOL,
+            PROTOCOL::equals,
+            PROTOCOL::equals
+    );
+
+    public CombatMarkerMod() {
+        IEventBus modEventBus = FMLJavaModLoadingContext.get().getModEventBus();
+        modEventBus.addListener(this::commonSetup);
+        MinecraftForge.EVENT_BUS.register(new CombatHandler());
+        MinecraftForge.EVENT_BUS.addListener(this::onRegisterCommands);
+    }
+
+    private void commonSetup(final FMLCommonSetupEvent event) {
+        int id = 0;
+        CHANNEL.registerMessage(id++, SyncCombatPacket.class,
+                SyncCombatPacket::encode, SyncCombatPacket::decode, SyncCombatPacket::handle);
+        CHANNEL.registerMessage(id++, PartyActionPacket.class,
+                PartyActionPacket::encode, PartyActionPacket::decode, PartyActionPacket::handle);
+        CHANNEL.registerMessage(id++, SyncPartyPacket.class,
+                SyncPartyPacket::encode, SyncPartyPacket::decode, SyncPartyPacket::handle);
+    }
+
+    private void onRegisterCommands(RegisterCommandsEvent event) {
+        PartyManager.registerCommands(event.getDispatcher());
+    }
+
+    @Mod.EventBusSubscriber(modid = MODID, bus = Mod.EventBusSubscriber.Bus.MOD, value = Dist.CLIENT)
+    public static class ClientModEvents {
+        public static KeyMapping OPEN_PARTY_KEY;
+
+        @SubscribeEvent
+        public static void registerOverlays(RegisterGuiOverlaysEvent event) {
+            event.registerAboveAll("combat_hud", new CombatHudOverlay());
+        }
+
+        @SubscribeEvent
+        public static void registerKeys(RegisterKeyMappingsEvent event) {
+            OPEN_PARTY_KEY = new KeyMapping(
+                    "Открыть меню пати",
+                    InputConstants.Type.KEYSYM,
+                    GLFW.GLFW_KEY_P,
+                    "Combat Marker"
+            );
+            event.register(OPEN_PARTY_KEY);
+        }
+    }
+
+    @Mod.EventBusSubscriber(modid = MODID, value = Dist.CLIENT)
+    public static class ClientForgeEvents {
+        @SubscribeEvent
+        public static void onKeyInput(InputEvent.Key event) {
+            if (ClientModEvents.OPEN_PARTY_KEY != null && ClientModEvents.OPEN_PARTY_KEY.consumeClick()) {
+                Minecraft mc = Minecraft.getInstance();
+                if (mc.player != null && mc.screen == null) {
+                    mc.setScreen(new PartyScreen());
+                }
+            }
+        }
+    }
+}

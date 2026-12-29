@@ -1,0 +1,20 @@
+﻿modLoader="javafml"
+loaderVersion="[47,)"
+license="MIT"
+[[mods]]
+modId="combatmarker"
+version="1.0.0"
+displayName="Combat Marker"
+description='''15 second PvP/PvE combat timer with anti-relog penalty and party system.'''
+[[dependencies.combatmarker]]
+    modId="forge"
+    mandatory=true
+    versionRange="[47,)"
+    ordering="NONE"
+    side="BOTH"
+[[dependencies.combatmarker]]
+    modId="minecraft"
+    mandatory=true
+    versionRange="[1.20.1,1.21)"
+    ordering="NONE"
+    side="BOTH"
