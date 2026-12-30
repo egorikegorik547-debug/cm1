@@ -8,6 +8,10 @@ import net.minecraft.client.gui.components.PlayerFaceRenderer;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.multiplayer.PlayerInfo;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraftforge.registries.ForgeRegistries;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -24,7 +28,7 @@ public class PartyScreen extends Screen {
     );
     public static boolean needsRebuild = false;
 
-    private int activeTab; // 0 = ОТРЯД, 1 = КАРТА И МЕТКИ, 2 = ЛОГИ БОЯ, 3 = НАСТРОЙКИ
+    private int activeTab; // 0 = ОТРЯД, 1 = КАРТА, 2 = ЛОГИ, 3 = НАСТР, 4 = КРАФТЫ
     private int panelW = 420;
     private int panelH = 310;
     private long openTime = 0;
@@ -32,12 +36,12 @@ public class PartyScreen extends Screen {
     private EditBox noteInputBox;
     private final List<BgParticle> particles = new ArrayList<>();
 
-    // Состояние тактической карты
     private double mapCamX = 0;
     private double mapCamZ = 0;
     private boolean mapCentered = false;
-    private double mapZoom = 0.65; // пикселей на 1 блок
+    private double mapZoom = 1.25;
     private boolean isDraggingMap = false;
+    private boolean terrainMapMode = true; // true = Физическая карта (блоки + туман войны 100м + мобы 50м)
 
     private static class BgParticle {
         float x, y, speedY, size;
@@ -122,8 +126,8 @@ public class PartyScreen extends Screen {
 
     private void updatePanelSize() {
         if (activeTab == 1) {
-            panelW = Math.min(this.width - 24, 560);
-            panelH = Math.min(this.height - 24, 340);
+            panelW = Math.min(this.width - 20, 580);
+            panelH = Math.min(this.height - 20, 350);
         } else {
             panelW = 420;
             panelH = 310;
@@ -138,11 +142,9 @@ public class PartyScreen extends Screen {
         int top = (this.height - panelH) / 2;
         UUID selfId = Minecraft.getInstance().player != null ? Minecraft.getInstance().player.getUUID() : UUID.randomUUID();
 
-        // Закрыть
         this.addRenderableWidget(new StyledButton(left + panelW - 26, top + 8, 18, 20,
                 Component.literal("✕"), 0xEF476F, b -> this.onClose()));
 
-        // 4 вкладки в шапке
         int tabX = left + 98;
         this.addRenderableWidget(new StyledButton(tabX, top + 8, 56, 20,
                 Component.literal("⚔ ОТРЯД"), activeTab == 0 ? theme.primary : 0x334155, b -> {
@@ -178,109 +180,6 @@ public class PartyScreen extends Screen {
             buildSettingsTab(left, top, theme);
         } else if (activeTab == 4) {
             buildCraftsAndNotesTab(left, top, theme);
-        }
-    }
-
-        private void buildCraftsAndNotesTab(int left, int top, ClientConfig.Theme theme) {
-        int col1X = left + 12;
-        int col2X = left + 224;
-        int y = top + 56;
-
-        // Левая колонка: управление закреплёнными рецептами из JEI
-        int ry = y;
-        for (RecipeAndNoteManager.PinnedRecipe rec : RecipeAndNoteManager.PINNED_RECIPES) {
-            if (ry + 58 > top + panelH - 12) break;
-            boolean isHud = rec.id.equals(RecipeAndNoteManager.hudPinnedRecipeId);
-            this.addRenderableWidget(new StyledButton(col1X + 110, ry + 6, 62, 18,
-                    Component.literal(isHud ? "📌 На HUD" : "На экран"), isHud ? theme.positive : theme.secondary, b -> {
-                RecipeAndNoteManager.toggleHudPin(rec.id);
-                rebuildButtons();
-            }));
-            this.addRenderableWidget(new StyledButton(col1X + 176, ry + 6, 20, 18,
-                    Component.literal("✕"), 0xEF476F, b -> {
-                RecipeAndNoteManager.removeRecipe(rec.id);
-                rebuildButtons();
-            }));
-            ry += 62;
-        }
-
-        // Правая колонка: заметки
-        noteInputBox = new EditBox(this.font, col2X, y, 134, 18, Component.literal("Заметка"));
-        noteInputBox.setMaxLength(48);
-        noteInputBox.setHint(Component.literal("Новая заметка..."));
-        this.addRenderableWidget(noteInputBox);
-
-        this.addRenderableWidget(new StyledButton(col2X + 138, y, 46, 18,
-                Component.literal("+ Идея"), theme.positive, b -> {
-            if (noteInputBox != null) {
-                RecipeAndNoteManager.addNote(noteInputBox.getValue());
-                rebuildButtons();
-            }
-        }));
-
-        int ny = y + 24;
-        for (int i = 0; i < RecipeAndNoteManager.NOTES.size(); i++) {
-            if (ny + 20 > top + panelH - 12) break;
-            final int idx = i;
-            this.addRenderableWidget(new StyledButton(col2X + 166, ny, 18, 16,
-                    Component.literal("✕"), 0xEF476F, b -> {
-                RecipeAndNoteManager.removeNote(idx);
-                rebuildButtons();
-            }));
-            ny += 20;
-        }
-    }
-
-    private void renderCraftsAndNotesContent(GuiGraphics g, Minecraft mc, int left, int top, ClientConfig.Theme theme) {
-        int col1X = left + 12;
-        int col2X = left + 224;
-        g.drawString(this.font, "ЗАКРЕПЛЁННЫЕ РЕЦЕПТЫ (Ctrl+K в JEI)", col1X, top + 42, (0xFF << 24) | theme.primary, true);
-        g.drawString(this.font, "МОИ ЗАМЕТКИ", col2X, top + 42, (0xFF << 24) | theme.secondary, true);
-
-        int ry = top + 56;
-        if (RecipeAndNoteManager.PINNED_RECIPES.isEmpty()) {
-            g.fill(col1X, ry, col1X + 200, ry + 36, 0x441A2236);
-            g.drawString(this.font, "Откройте JEI или инвентарь,", col1X + 6, ry + 7, 0xFF94A3B8, false);
-            g.drawString(this.font, "наведите на предмет и жмите Ctrl+K", col1X + 6, ry + 19, 0xFF4CC9F0, false);
-        } else {
-            for (RecipeAndNoteManager.PinnedRecipe rec : RecipeAndNoteManager.PINNED_RECIPES) {
-                if (ry + 58 > top + panelH - 12) break;
-                g.fill(col1X, ry, col1X + 200, ry + 56, 0x661A2236);
-
-                // Сетка 3x3 крафта
-                for (int slot = 0; slot < 9; slot++) {
-                    int gx = col1X + 4 + (slot % 3) * 17;
-                    int gy = ry + 3 + (slot / 3) * 17;
-                    g.fill(gx, gy, gx + 16, gy + 16, 0x880B0E16);
-                    net.minecraft.resources.ResourceLocation ingId = rec.grid9.get(slot);
-                    if (ingId != null) {
-                        net.minecraft.world.item.Item it = net.minecraftforge.registries.ForgeRegistries.ITEMS.getValue(ingId);
-                        if (it != null) g.renderItem(new net.minecraft.world.item.ItemStack(it), gx, gy);
-                    }
-                }
-
-                // Итоговый предмет
-                net.minecraft.world.item.Item outIt = net.minecraftforge.registries.ForgeRegistries.ITEMS.getValue(rec.resultItemId);
-                if (outIt != null) {
-                    net.minecraft.world.item.ItemStack outSt = new net.minecraft.world.item.ItemStack(outIt, rec.resultCount);
-                    g.renderItem(outSt, col1X + 64, ry + 7);
-                    String nm = outSt.getHoverName().getString();
-                    if (nm.length() > 14) nm = nm.substring(0, 14) + "..";
-                    g.drawString(this.font, nm, col1X + 62, ry + 32, 0xFFFFFFFF, true);
-                }
-                ry += 62;
-            }
-        }
-
-        // Отрисовка списка заметок справа
-        int ny = top + 80;
-        for (int i = 0; i < RecipeAndNoteManager.NOTES.size(); i++) {
-            if (ny + 20 > top + panelH - 12) break;
-            g.fill(col2X, ny, col2X + 164, ny + 16, 0x551A2236);
-            String txt = RecipeAndNoteManager.NOTES.get(i);
-            if (txt.length() > 24) txt = txt.substring(0, 24) + "..";
-            g.drawString(this.font, "• " + txt, col2X + 4, ny + 4, 0xFFF1FAEE, false);
-            ny += 20;
         }
     }
 
@@ -331,33 +230,38 @@ public class PartyScreen extends Screen {
     }
 
     private void buildMapTab(int left, int top, ClientConfig.Theme theme) {
-        int y = top + 42;
-        int sideW = 186;
+        int y = top + 41;
+        int sideW = 184;
         int listX = left + panelW - sideW - 10;
 
-        // Поле ввода названия метки + кнопка "+ Здесь"
-        waypointNameBox = new EditBox(this.font, left + 10, y, 160, 18, Component.literal("Название"));
+        waypointNameBox = new EditBox(this.font, left + 10, y, 134, 18, Component.literal("Название"));
         waypointNameBox.setMaxLength(22);
-        waypointNameBox.setHint(Component.literal("Имя метки (ПКМ по карте)..."));
+        waypointNameBox.setHint(Component.literal("Имя метки..."));
         this.addRenderableWidget(waypointNameBox);
 
-        this.addRenderableWidget(new StyledButton(left + 174, y, 76, 18,
+        this.addRenderableWidget(new StyledButton(left + 148, y, 64, 18,
                 Component.literal("+ Здесь"), theme.positive, b -> {
             String title = waypointNameBox != null ? waypointNameBox.getValue() : "";
             WaypointManager.addHere(title);
             rebuildButtons();
         }));
 
-        // Центрировать карту на себе
-        this.addRenderableWidget(new StyledButton(left + 254, y, 66, 18,
-                Component.literal("◎ Центр"), theme.secondary, b -> {
+        this.addRenderableWidget(new StyledButton(left + 216, y, 54, 18,
+                Component.literal("◎ Я"), theme.secondary, b -> {
             if (Minecraft.getInstance().player != null) {
                 mapCamX = Minecraft.getInstance().player.getX();
                 mapCamZ = Minecraft.getInstance().player.getZ();
             }
         }));
 
-        // Боковая панель меток и маршрута справа от карты
+        String modeTxt = terrainMapMode ? "🧱 Блоки+Мобы" : "▦ Сетка";
+        int modeCol = terrainMapMode ? theme.primary : 0x475569;
+        this.addRenderableWidget(new StyledButton(left + 274, y, 98, 18,
+                Component.literal(modeTxt), modeCol, b -> {
+            terrainMapMode = !terrainMapMode;
+            rebuildButtons();
+        }));
+
         int rowY = y + 36;
         for (WaypointManager.Waypoint wp : WaypointManager.WAYPOINTS) {
             if (rowY + 24 > top + panelH - 32) break;
@@ -388,6 +292,54 @@ public class PartyScreen extends Screen {
                 WaypointManager.clearRoute();
                 rebuildButtons();
             }));
+        }
+    }
+
+    private void buildCraftsAndNotesTab(int left, int top, ClientConfig.Theme theme) {
+        int col1X = left + 12;
+        int col2X = left + 224;
+        int y = top + 56;
+
+        int ry = y;
+        for (RecipeAndNoteManager.PinnedRecipe rec : RecipeAndNoteManager.PINNED_RECIPES) {
+            if (ry + 58 > top + panelH - 12) break;
+            boolean isHud = rec.id.equals(RecipeAndNoteManager.hudPinnedRecipeId);
+            this.addRenderableWidget(new StyledButton(col1X + 110, ry + 6, 62, 18,
+                    Component.literal(isHud ? "📌 На HUD" : "На экран"), isHud ? theme.positive : theme.secondary, b -> {
+                RecipeAndNoteManager.toggleHudPin(rec.id);
+                rebuildButtons();
+            }));
+            this.addRenderableWidget(new StyledButton(col1X + 176, ry + 6, 20, 18,
+                    Component.literal("✕"), 0xEF476F, b -> {
+                RecipeAndNoteManager.removeRecipe(rec.id);
+                rebuildButtons();
+            }));
+            ry += 62;
+        }
+
+        noteInputBox = new EditBox(this.font, col2X, y, 134, 18, Component.literal("Заметка"));
+        noteInputBox.setMaxLength(48);
+        noteInputBox.setHint(Component.literal("Новая заметка..."));
+        this.addRenderableWidget(noteInputBox);
+
+        this.addRenderableWidget(new StyledButton(col2X + 138, y, 46, 18,
+                Component.literal("+ Идея"), theme.positive, b -> {
+            if (noteInputBox != null) {
+                RecipeAndNoteManager.addNote(noteInputBox.getValue());
+                rebuildButtons();
+            }
+        }));
+
+        int ny = y + 24;
+        for (int i = 0; i < RecipeAndNoteManager.NOTES.size(); i++) {
+            if (ny + 20 > top + panelH - 12) break;
+            final int idx = i;
+            this.addRenderableWidget(new StyledButton(col2X + 166, ny, 18, 16,
+                    Component.literal("✕"), 0xEF476F, b -> {
+                RecipeAndNoteManager.removeNote(idx);
+                rebuildButtons();
+            }));
+            ny += 20;
         }
     }
 
@@ -464,7 +416,6 @@ public class PartyScreen extends Screen {
         }));
     }
 
-    // Управление тактической картой мышкой (ЛКМ - перетаскивание, ПКМ - поставить метку, Колёсико - зум)
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
         if (activeTab == 1) {
@@ -474,7 +425,6 @@ public class PartyScreen extends Screen {
                     isDraggingMap = true;
                     return true;
                 } else if (button == 1) {
-                    // ПКМ по карте ставит общую метку в эту точку мира
                     int mapCx = mapBox[0] + mapBox[2] / 2;
                     int mapCy = mapBox[1] + mapBox[3] / 2;
                     double worldX = mapCamX + (mouseX - mapCx) / mapZoom;
@@ -514,8 +464,8 @@ public class PartyScreen extends Screen {
         if (activeTab == 1) {
             int[] mapBox = getMapBounds();
             if (mouseX >= mapBox[0] && mouseX <= mapBox[0] + mapBox[2] && mouseY >= mapBox[1] && mouseY <= mapBox[1] + mapBox[3]) {
-                if (delta > 0) mapZoom = Math.min(4.0, mapZoom * 1.25);
-                else mapZoom = Math.max(0.08, mapZoom / 1.25);
+                if (delta > 0) mapZoom = Math.min(6.0, mapZoom * 1.25);
+                else mapZoom = Math.max(0.2, mapZoom / 1.25);
                 return true;
             }
         }
@@ -525,11 +475,11 @@ public class PartyScreen extends Screen {
     private int[] getMapBounds() {
         int left = (this.width - panelW) / 2;
         int top = (this.height - panelH) / 2;
-        int sideW = 186;
+        int sideW = 184;
         int mapX = left + 10;
-        int mapY = top + 66;
+        int mapY = top + 65;
         int mapW = panelW - sideW - 26;
-        int mapH = panelH - 76;
+        int mapH = panelH - 75;
         return new int[]{ mapX, mapY, mapW, mapH };
     }
 
@@ -664,7 +614,6 @@ public class PartyScreen extends Screen {
         }
     }
 
-    // Полноценная интерактивная тактическая карта мира
     private void renderTacticalMapContent(GuiGraphics g, Minecraft mc, int left, int top, int mouseX, int mouseY, ClientConfig.Theme theme, long now) {
         if (mc.player == null) return;
         String myDim = mc.player.level().dimension().location().getPath();
@@ -674,30 +623,31 @@ public class PartyScreen extends Screen {
         int mapCx = mapX + mapW / 2;
         int mapCy = mapY + mapH / 2;
 
-        // Рамка и фон карты
         g.fill(mapX - 1, mapY - 1, mapX + mapW + 1, mapY + mapH + 1, (0xFF << 24) | theme.primary);
         g.fill(mapX, mapY, mapX + mapW, mapY + mapH, 0xFF090C14);
 
         g.enableScissor(mapX, mapY, mapX + mapW, mapY + mapH);
 
-        // Сетка координат (каждые 64 блока / 4 чанка)
-        double gridStep = 64.0 * mapZoom;
-        if (gridStep >= 12) {
-            double startWorldX = Math.floor((mapCamX - (mapW / 2.0) / mapZoom) / 64.0) * 64.0;
-            double endWorldX = mapCamX + (mapW / 2.0) / mapZoom;
-            for (double wx = startWorldX; wx <= endWorldX; wx += 64.0) {
-                int sx = mapCx + (int) ((wx - mapCamX) * mapZoom);
-                g.fill(sx, mapY, sx + 1, mapY + mapH, 0x224CC9F0);
-            }
-            double startWorldZ = Math.floor((mapCamZ - (mapH / 2.0) / mapZoom) / 64.0) * 64.0;
-            double endWorldZ = mapCamZ + (mapH / 2.0) / mapZoom;
-            for (double wz = startWorldZ; wz <= endWorldZ; wz += 64.0) {
-                int sy = mapCy + (int) ((wz - mapCamZ) * mapZoom);
-                g.fill(mapX, sy, mapX + mapW, sy + 1, 0x224CC9F0);
+        if (terrainMapMode) {
+            WorldMapRenderer.renderTerrainAndMobs(g, mc, mapX, mapY, mapW, mapH, mapCamX, mapCamZ, mapZoom, mouseX, mouseY);
+        } else {
+            double gridStep = 64.0 * mapZoom;
+            if (gridStep >= 12) {
+                double startWorldX = Math.floor((mapCamX - (mapW / 2.0) / mapZoom) / 64.0) * 64.0;
+                double endWorldX = mapCamX + (mapW / 2.0) / mapZoom;
+                for (double wx = startWorldX; wx <= endWorldX; wx += 64.0) {
+                    int sx = mapCx + (int) ((wx - mapCamX) * mapZoom);
+                    g.fill(sx, mapY, sx + 1, mapY + mapH, 0x224CC9F0);
+                }
+                double startWorldZ = Math.floor((mapCamZ - (mapH / 2.0) / mapZoom) / 64.0) * 64.0;
+                double endWorldZ = mapCamZ + (mapH / 2.0) / mapZoom;
+                for (double wz = startWorldZ; wz <= endWorldZ; wz += 64.0) {
+                    int sy = mapCy + (int) ((wz - mapCamZ) * mapZoom);
+                    g.fill(mapX, sy, mapX + mapW, sy + 1, 0x224CC9F0);
+                }
             }
         }
 
-        // Линии общего маршрута отряда
         List<WaypointManager.Waypoint> route = WaypointManager.getActiveRoute(myDim);
         int prevSx = mapCx + (int) ((mc.player.getX() - mapCamX) * mapZoom);
         int prevSy = mapCy + (int) ((mc.player.getZ() - mapCamZ) * mapZoom);
@@ -711,7 +661,6 @@ public class PartyScreen extends Screen {
             prevSy = sy;
         }
 
-        // Отрисовка всех меток и могил на карте
         for (WaypointManager.Waypoint wp : WaypointManager.WAYPOINTS) {
             if (!wp.dimension.equals(myDim)) continue;
             int sx = mapCx + (int) ((wp.x - mapCamX) * mapZoom);
@@ -734,7 +683,6 @@ public class PartyScreen extends Screen {
             g.drawCenteredString(this.font, lbl, sx, sy + 6, wp.isDeath ? 0xFFFFB703 : 0xFFFFFFFF);
         }
 
-        // Отрисовка всех игроков отряда (и самого себя) на карте
         for (SyncPartyPacket.PlayerEntry member : cachedData.members) {
             if (!myDim.equals(member.dimension())) continue;
             int sx = mapCx + (int) ((member.x() - mapCamX) * mapZoom);
@@ -750,31 +698,32 @@ public class PartyScreen extends Screen {
             g.drawCenteredString(this.font, member.name(), sx, sy + 8, 0xFFFFFFFF);
         }
 
-        // Если игрок не в пати, рисуем его самого на карте
         if (!cachedData.inParty) {
             int sx = mapCx + (int) ((mc.player.getX() - mapCamX) * mapZoom);
             int sy = mapCy + (int) ((mc.player.getZ() - mapCamZ) * mapZoom);
+            g.fill(sx - 6, sy - 6, sx + 6, sy + 6, 0xFF000000);
             g.fill(sx - 5, sy - 5, sx + 5, sy + 5, 0xFFFFFFFF);
             g.drawCenteredString(this.font, mc.player.getName().getString(), sx, sy + 7, 0xFF4CC9F0);
         }
 
         g.disableScissor();
 
-        // Подсказка и координаты под курсором мыши на карте
-        String hint = "ЛКМ: двигать • Колёсико: зум • ПКМ: поставить метку";
+        g.fill(mapX, mapY + mapH - 13, mapX + mapW, mapY + mapH, 0xAA090C14);
+        String hint = terrainMapMode
+                ? "Радиус разведки: 100м • 🔴Враг 🟢Мирный (50м) • ПКМ: метка"
+                : "ЛКМ: двигать • Колёсико: зум • ПКМ: поставить метку";
         if (mouseX >= mapX && mouseX <= mapX + mapW && mouseY >= mapY && mouseY <= mapY + mapH) {
             int hoverX = (int) (mapCamX + (mouseX - mapCx) / mapZoom);
             int hoverZ = (int) (mapCamZ + (mouseY - mapCy) / mapZoom);
-            hint = String.format("Курсор: X:%d Z:%d | Зум: %.2fx | ПКМ: метка", hoverX, hoverZ, mapZoom);
+            hint = String.format("X:%d Z:%d | Зум:%.2fx | 🔴Враг 🟢Мирный | ПКМ: метка", hoverX, hoverZ, mapZoom);
         }
-        g.drawString(this.font, hint, mapX + 4, mapY + mapH - 11, 0xCC94A3B8, true);
+        g.drawString(this.font, hint, mapX + 4, mapY + mapH - 10, 0xFFE2E8F0, true);
 
-        // Правая колонка: список меток и могил
-        int sideW = 186;
+        int sideW = 184;
         int listX = left + panelW - sideW - 10;
         g.drawString(this.font, "МЕТКИ И МОГИЛЫ ОТРЯДА", listX, top + 64, (0xFF << 24) | theme.secondary, true);
 
-        int rowY = top + 78;
+        int rowY = top + 77;
         for (WaypointManager.Waypoint wp : WaypointManager.WAYPOINTS) {
             if (rowY + 24 > top + panelH - 32) break;
             g.fill(listX, rowY - 2, listX + sideW, rowY + 20, 0x661A2236);
@@ -788,7 +737,56 @@ public class PartyScreen extends Screen {
         }
     }
 
-    // Вкладка статистики и логов боя
+    private void renderCraftsAndNotesContent(GuiGraphics g, Minecraft mc, int left, int top, ClientConfig.Theme theme) {
+        int col1X = left + 12;
+        int col2X = left + 224;
+        g.drawString(this.font, "ЗАКРЕПЛЁННЫЕ РЕЦЕПТЫ (Ctrl+K в JEI)", col1X, top + 42, (0xFF << 24) | theme.primary, true);
+        g.drawString(this.font, "МОИ ЗАМЕТКИ", col2X, top + 42, (0xFF << 24) | theme.secondary, true);
+
+        int ry = top + 56;
+        if (RecipeAndNoteManager.PINNED_RECIPES.isEmpty()) {
+            g.fill(col1X, ry, col1X + 200, ry + 36, 0x441A2236);
+            g.drawString(this.font, "Откройте JEI или инвентарь,", col1X + 6, ry + 7, 0xFF94A3B8, false);
+            g.drawString(this.font, "наведите на предмет и жмите Ctrl+K", col1X + 6, ry + 19, 0xFF4CC9F0, false);
+        } else {
+            for (RecipeAndNoteManager.PinnedRecipe rec : RecipeAndNoteManager.PINNED_RECIPES) {
+                if (ry + 58 > top + panelH - 12) break;
+                g.fill(col1X, ry, col1X + 200, ry + 56, 0x661A2236);
+
+                for (int slot = 0; slot < 9; slot++) {
+                    int gx = col1X + 4 + (slot % 3) * 17;
+                    int gy = ry + 3 + (slot / 3) * 17;
+                    g.fill(gx, gy, gx + 16, gy + 16, 0x880B0E16);
+                    ResourceLocation ingId = rec.grid9.get(slot);
+                    if (ingId != null) {
+                        Item it = ForgeRegistries.ITEMS.getValue(ingId);
+                        if (it != null) g.renderItem(new ItemStack(it), gx, gy);
+                    }
+                }
+
+                Item outIt = ForgeRegistries.ITEMS.getValue(rec.resultItemId);
+                if (outIt != null) {
+                    ItemStack outSt = new ItemStack(outIt, rec.resultCount);
+                    g.renderItem(outSt, col1X + 64, ry + 7);
+                    String nm = outSt.getHoverName().getString();
+                    if (nm.length() > 14) nm = nm.substring(0, 14) + "..";
+                    g.drawString(this.font, nm, col1X + 62, ry + 32, 0xFFFFFFFF, true);
+                }
+                ry += 62;
+            }
+        }
+
+        int ny = top + 80;
+        for (int i = 0; i < RecipeAndNoteManager.NOTES.size(); i++) {
+            if (ny + 20 > top + panelH - 12) break;
+            g.fill(col2X, ny, col2X + 164, ny + 16, 0x551A2236);
+            String txt = RecipeAndNoteManager.NOTES.get(i);
+            if (txt.length() > 24) txt = txt.substring(0, 24) + "..";
+            g.drawString(this.font, "• " + txt, col2X + 4, ny + 4, 0xFFF1FAEE, false);
+            ny += 20;
+        }
+    }
+
     private void renderLogsAndStatsContent(GuiGraphics g, int left, int top, ClientConfig.Theme theme) {
         int y = top + 44;
         g.drawString(this.font, "БОЕВАЯ СТАТИСТИКА ИГРОКОВ", left + 14, y, (0xFF << 24) | theme.positive, true);
@@ -844,4 +842,3 @@ public class PartyScreen extends Screen {
         return false;
     }
 }
-
