@@ -1,8 +1,19 @@
 ﻿package ru.friend.combatmarker;
 
+import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.BedBlock;
+import net.minecraft.world.level.block.RespawnAnchorBlock;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.fml.DistExecutor;
 import net.minecraftforge.network.NetworkEvent;
@@ -13,7 +24,8 @@ import java.util.function.Supplier;
 public class PartyActionPacket {
     public enum Action {
         REQUEST_SYNC, INVITE, ACCEPT, DECLINE, LEAVE_OR_KICK, OPEN_UI,
-        ADD_SHARED_WP, REMOVE_SHARED_WP, TOGGLE_SHARED_ROUTE, CLEAR_SHARED_ROUTE
+        ADD_SHARED_WP, REMOVE_SHARED_WP, TOGGLE_SHARED_ROUTE, CLEAR_SHARED_ROUTE,
+        RESPAWN_AT_BED
     }
 
     private final Action action;
@@ -52,6 +64,10 @@ public class PartyActionPacket {
 
     public static PartyActionPacket clearRoute() {
         return new PartyActionPacket(Action.CLEAR_SHARED_ROUTE, new UUID(0, 0), "", "", 0, 0, 0, 0);
+    }
+
+    public static PartyActionPacket respawnAtBed(String spawnName, String dim, int bx, int by, int bz) {
+        return new PartyActionPacket(Action.RESPAWN_AT_BED, new UUID(0, 0), spawnName, dim, bx, by, bz, 0);
     }
 
     public static void encode(PartyActionPacket msg, FriendlyByteBuf buf) {
@@ -97,6 +113,7 @@ public class PartyActionPacket {
                     case REMOVE_SHARED_WP -> PartyManager.removeSharedWaypoint(sender, msg.strA);
                     case TOGGLE_SHARED_ROUTE -> PartyManager.toggleSharedRoute(sender, msg.strA);
                     case CLEAR_SHARED_ROUTE -> PartyManager.clearSharedRoute(sender);
+                    case RESPAWN_AT_BED -> handleRespawnAtBed(sender, msg);
                     default -> {}
                 }
             } else if (msg.action == Action.OPEN_UI) {
@@ -106,5 +123,28 @@ public class PartyActionPacket {
             }
         });
         ctx.get().setPacketHandled(true);
+    }
+
+    private static void handleRespawnAtBed(ServerPlayer sender, PartyActionPacket msg) {
+        if (sender.getServer() == null) return;
+        ResourceLocation dimLoc = new ResourceLocation(msg.strB.contains(":") ? msg.strB : "minecraft:" + msg.strB);
+        ResourceKey<Level> targetKey = ResourceKey.create(Registries.DIMENSION, dimLoc);
+        ServerLevel targetLevel = sender.getServer().getLevel(targetKey);
+        if (targetLevel == null) targetLevel = sender.serverLevel();
+
+        BlockPos bedPos = new BlockPos((int) msg.x, (int) msg.y, (int) msg.z);
+        BlockState st = targetLevel.getBlockState(bedPos);
+        boolean validBed = st.getBlock() instanceof BedBlock || st.getBlock() instanceof RespawnAnchorBlock;
+
+        ServerPlayer fresh = sender.getServer().getPlayerList().respawn(sender, false);
+        if (validBed) {
+            fresh.teleportTo(targetLevel, bedPos.getX() + 0.5, bedPos.getY() + 0.65, bedPos.getZ() + 0.5, fresh.getYRot(), fresh.getXRot());
+            fresh.sendSystemMessage(Component.literal("🛏 Вы возродились на точке [" + msg.strA + "]!")
+                    .withStyle(ChatFormatting.GREEN));
+        } else {
+            fresh.sendSystemMessage(Component.literal("⚠ Кровать [" + msg.strA + "] была разрушена! Вы возродились на базовом спавне.")
+                    .withStyle(ChatFormatting.YELLOW));
+        }
+        PartyManager.syncAllPlayers(sender.getServer());
     }
 }

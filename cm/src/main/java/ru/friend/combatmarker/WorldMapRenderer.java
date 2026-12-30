@@ -4,9 +4,9 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
-import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.NeutralMob;
 import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.block.state.BlockState;
@@ -16,43 +16,47 @@ import net.minecraft.world.level.material.MapColor;
 import net.minecraft.world.phys.AABB;
 
 import java.io.*;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 
 public class WorldMapRenderer {
-    // Кэш отрисованных чанков по измерениям: dim -> (chunkKey -> int[256] ARGB)
-    private static final Map<String, Map<Long, int[]>> EXPLORED_CHUNKS = new HashMap<>();
-    private static String lastSavedDim = "";
-    private static int dirtyCounter = 0;
+    private static final Map<String, Map<Long, int[]>> EXPLORED_CHUNKS = new ConcurrentHashMap<>();
+    private static String lastLoadedDim = "";
+    private static boolean hasUnsavedChanges = false;
+    private static long lastSaveTimestamp = 0;
+    private static boolean isSavingNow = false;
 
     private static final Path FOG_DIR = Paths.get("config", "combatmarker_map");
 
     public static void clearCache() {
-        // Очищаем только оперативный кэш перерисовки, но сохраняем открытую область
         EXPLORED_CHUNKS.clear();
-        lastSavedDim = "";
+        lastLoadedDim = "";
     }
 
-    // Вызывается каждый тик клиента: открывает чанки в радиусе 100 блоков вокруг игрока
+    private static String getStorageKey(String dim) {
+        return SpawnPointManager.getCurrentWorldUid().replaceAll("[^a-zA-Z0-9_.-]", "_") + "_" + dim.replace(":", "_");
+    }
+
     public static void tickExploreAroundPlayer(Player player, ClientLevel level) {
         if (player == null || level == null) return;
         String dim = level.dimension().location().getPath();
-        if (!dim.equals(lastSavedDim)) {
-            loadDimension(dim);
-            lastSavedDim = dim;
+        String storageKey = getStorageKey(dim);
+        if (!storageKey.equals(lastLoadedDim)) {
+            loadDimension(storageKey);
+            lastLoadedDim = storageKey;
         }
 
-        Map<Long, int[]> dimMap = EXPLORED_CHUNKS.computeIfAbsent(dim, k -> new HashMap<>());
+        Map<Long, int[]> dimMap = EXPLORED_CHUNKS.computeIfAbsent(storageKey, k -> new ConcurrentHashMap<>());
         int pChunkX = ((int) Math.floor(player.getX())) >> 4;
         int pChunkZ = ((int) Math.floor(player.getZ())) >> 4;
-        int chunkRad = 7; // 7 чанков = ~112 блоков (покрывает круг 100м)
+        int chunkRad = 7;
 
-        boolean addedNew = false;
-        for (int dx = -chunkRad; dx <= chunkRad; dx++) {
-            for (int dz = -chunkRad; dz <= chunkRad; dz++) {
-                double distBlocks = Math.hypot(dx * 16.0, dz * 16.0);
-                if (distBlocks > 104.0) continue; // строго радиус 100 блоков
+        int bakedBudget = 2; // Максимум 2 чанка за вызов = 0 лагов при ходьбе
+        for (int dx = -chunkRad; dx <= chunkRad && bakedBudget > 0; dx++) {
+            for (int dz = -chunkRad; dz <= chunkRad && bakedBudget > 0; dz++) {
+                if (dx * dx + dz * dz > 42) continue;
 
                 int cx = pChunkX + dx;
                 int cz = pChunkZ + dz;
@@ -61,18 +65,18 @@ public class WorldMapRenderer {
                     int[] baked = bakeChunk(level, cx, cz);
                     if (baked != null) {
                         dimMap.put(key, baked);
-                        addedNew = true;
+                        hasUnsavedChanges = true;
+                        bakedBudget--;
                     }
                 }
             }
         }
 
-        if (addedNew) {
-            dirtyCounter++;
-            if (dirtyCounter >= 12) {
-                dirtyCounter = 0;
-                saveDimension(dim);
-            }
+        long now = System.currentTimeMillis();
+        if (hasUnsavedChanges && !isSavingNow && (now - lastSaveTimestamp > 15000L)) {
+            hasUnsavedChanges = false;
+            lastSaveTimestamp = now;
+            saveDimensionAsync(storageKey, new HashMap<>(dimMap));
         }
     }
 
@@ -82,16 +86,17 @@ public class WorldMapRenderer {
         Player player = mc.player;
         if (level == null || player == null) return;
 
-        // Обновляем область вокруг игрока прямо сейчас, если меню открыто
-        tickExploreAroundPlayer(player, level);
-
         String dim = level.dimension().location().getPath();
-        Map<Long, int[]> dimMap = EXPLORED_CHUNKS.getOrDefault(dim, Collections.emptyMap());
+        String storageKey = getStorageKey(dim);
+        if (!storageKey.equals(lastLoadedDim)) {
+            loadDimension(storageKey);
+            lastLoadedDim = storageKey;
+        }
+        Map<Long, int[]> dimMap = EXPLORED_CHUNKS.getOrDefault(storageKey, Collections.emptyMap());
 
         int mapCx = mapX + mapW / 2;
         int mapCy = mapY + mapH / 2;
 
-        // Фон неисследованной территории (Туман войны)
         g.fill(mapX, mapY, mapX + mapW, mapY + mapH, 0xFF06080E);
 
         int minBlockX = (int) Math.floor(camX - (mapW / 2.0) / zoom) - 1;
@@ -104,62 +109,78 @@ public class WorldMapRenderer {
         int minChunkZ = minBlockZ >> 4;
         int maxChunkZ = maxBlockZ >> 4;
 
-        int step = zoom < 0.25 ? 2 : 1;
+        int step = zoom < 0.35 ? 4 : (zoom < 0.75 ? 2 : 1);
+        int frameBakeBudget = 4;
 
         for (int cx = minChunkX; cx <= maxChunkX; cx++) {
             for (int cz = minChunkZ; cz <= maxChunkZ; cz++) {
                 long key = (((long) cx) << 32) | (cz & 0xFFFFFFFFL);
                 int[] colors = dimMap.get(key);
 
+                if (colors == null && frameBakeBudget > 0 && level.hasChunk(cx, cz)) {
+                    double cCenterX = (cx << 4) + 8.0;
+                    double cCenterZ = (cz << 4) + 8.0;
+                    if (Math.hypot(cCenterX - player.getX(), cCenterZ - player.getZ()) <= 104.0) {
+                        colors = bakeChunk(level, cx, cz);
+                        if (colors != null) {
+                            dimMap.put(key, colors);
+                            hasUnsavedChanges = true;
+                            frameBakeBudget--;
+                        }
+                    }
+                }
+
+                if (colors == null) continue;
+
                 int baseWorldX = cx << 4;
                 int baseWorldZ = cz << 4;
 
-                if (colors == null) {
-                    // Неисследованный чанк — лёгкая сетка тумана войны
-                    int sx0 = mapCx + (int) Math.floor((baseWorldX - camX) * zoom);
-                    int sy0 = mapCy + (int) Math.floor((baseWorldZ - camZ) * zoom);
-                    if (zoom >= 0.4) {
-                        g.fill(sx0, sy0, sx0 + 1, sy0 + 1, 0x223A86FF);
-                    }
-                    continue;
-                }
+                for (int lz = 0; lz < 16; lz += step) {
+                    int wz = baseWorldZ + lz;
+                    if (wz < minBlockZ || wz > maxBlockZ) continue;
+                    int sy0 = mapCy + (int) Math.floor((wz - camZ) * zoom);
+                    int sy1 = mapCy + (int) Math.ceil((wz + step - camZ) * zoom);
+                    if (sy1 <= sy0) sy1 = sy0 + 1;
 
-                for (int lx = 0; lx < 16; lx += step) {
-                    int wx = baseWorldX + lx;
-                    if (wx < minBlockX || wx > maxBlockX) continue;
-                    int sx0 = mapCx + (int) Math.floor((wx - camX) * zoom);
-                    int sx1 = mapCx + (int) Math.ceil((wx + step - camX) * zoom);
-                    if (sx1 <= sx0) sx1 = sx0 + 1;
+                    int runStartLx = -1;
+                    int runColor = 0;
 
-                    for (int lz = 0; lz < 16; lz += step) {
-                        int wz = baseWorldZ + lz;
-                        if (wz < minBlockZ || wz > maxBlockZ) continue;
-                        int col = colors[(lz << 4) | lx];
-                        if (col == 0) continue;
+                    for (int lx = 0; lx <= 16; lx += step) {
+                        int col = 0;
+                        if (lx < 16) {
+                            int wx = baseWorldX + lx;
+                            if (wx >= minBlockX && wx <= maxBlockX) {
+                                col = colors[(lz << 4) | lx];
+                            }
+                        }
 
-                        int sy0 = mapCy + (int) Math.floor((wz - camZ) * zoom);
-                        int sy1 = mapCy + (int) Math.ceil((wz + step - camZ) * zoom);
-                        if (sy1 <= sy0) sy1 = sy0 + 1;
-
-                        g.fill(sx0, sy0, sx1, sy1, col);
+                        if (col != runColor) {
+                            if (runColor != 0 && runStartLx >= 0) {
+                                int sx0 = mapCx + (int) Math.floor((baseWorldX + runStartLx - camX) * zoom);
+                                int sx1 = mapCx + (int) Math.ceil((baseWorldX + lx - camX) * zoom);
+                                if (sx1 <= sx0) sx1 = sx0 + 1;
+                                g.fill(sx0, sy0, sx1, sy1, runColor);
+                            }
+                            runColor = col;
+                            runStartLx = lx;
+                        }
                     }
                 }
             }
         }
 
-        // Граница радиуса разведки (100м) и радара мобов (50м)
         int playerSx = mapCx + (int) ((player.getX() - camX) * zoom);
         int playerSy = mapCy + (int) ((player.getZ() - camZ) * zoom);
         int exploreRadPx = (int) (100.0 * zoom);
-        if (exploreRadPx >= 10 && exploreRadPx <= 1600) {
-            drawCircleOutline(g, playerSx, playerSy, exploreRadPx, 0x444CC9F0);
+        if (exploreRadPx >= 10 && exploreRadPx <= 1400) {
+            drawCircleOutline(g, playerSx, playerSy, exploreRadPx, 0x334CC9F0);
         }
         int mobRadPx = (int) (50.0 * zoom);
-        if (mobRadPx >= 8 && mobRadPx <= 1200) {
-            drawCircleOutline(g, playerSx, playerSy, mobRadPx, 0x55FF595E);
+        if (mobRadPx >= 8 && mobRadPx <= 1000) {
+            drawCircleOutline(g, playerSx, playerSy, mobRadPx, 0x44FF595E);
         }
 
-        // Отрисовка мобов в радиусе 50 метров от игрока
+        // 3 категории мобов в радиусе 50 метров: Враждебные (Красные), Нейтральные (Жёлтые), Дружелюбные (Зелёные)
         AABB scanBox = player.getBoundingBox().inflate(50.0);
         List<Entity> entities = level.getEntities(player, scanBox, e -> e instanceof LivingEntity && !(e instanceof Player) && e.isAlive());
 
@@ -175,14 +196,29 @@ public class WorldMapRenderer {
             int my = mapCy + (int) ((ent.getZ() - camZ) * zoom);
             if (mx < mapX || mx > mapX + mapW || my < mapY || my > mapY + mapH) continue;
 
-            boolean isHostile = ent instanceof Enemy;
-            int dotCol = isHostile ? 0xFFFF2A2A : 0xFF06D6A0;
+            int dotCol;
+            String typeTag;
+            if (ent instanceof NeutralMob neutral) {
+                if (neutral.isAngry()) {
+                    dotCol = 0xFFFF2A2A;
+                    typeTag = " [Агр. нейтр.]";
+                } else {
+                    dotCol = 0xFFFFD166;
+                    typeTag = " [Нейтр.]";
+                }
+            } else if (ent instanceof Enemy) {
+                dotCol = 0xFFFF2A2A;
+                typeTag = " [Враг]";
+            } else {
+                dotCol = 0xFF06D6A0;
+                typeTag = " [Мирный]";
+            }
 
             g.fill(mx - 2, my - 2, mx + 3, my + 3, 0xFF000000);
             g.fill(mx - 1, my - 1, mx + 2, my + 2, dotCol);
 
             if (Math.abs(mouseX - mx) <= 4 && Math.abs(mouseY - my) <= 4) {
-                hoveredMobName = ent.getDisplayName().getString() + " (" + (int) Math.hypot(dx, dz) + "м)";
+                hoveredMobName = ent.getDisplayName().getString() + typeTag + " (" + (int) Math.hypot(dx, dz) + "м)";
                 hoveredMobX = mx;
                 hoveredMobY = my;
             }
@@ -208,7 +244,7 @@ public class WorldMapRenderer {
 
                 int topY;
                 if (hasCeiling) {
-                    topY = 120;
+                    topY = 110;
                     while (topY > minBuildY + 1) {
                         pos.set(wx, topY, wz);
                         if (chunk.getBlockState(pos).isAir()) break;
@@ -245,8 +281,8 @@ public class WorldMapRenderer {
 
                 float shade = 1.0f;
                 if (prevY != -999) {
-                    if (topY > prevY) shade = 1.16f;
-                    else if (topY < prevY) shade = 0.82f;
+                    if (topY > prevY) shade = 1.15f;
+                    else if (topY < prevY) shade = 0.83f;
                 }
                 prevY = topY;
 
@@ -260,26 +296,31 @@ public class WorldMapRenderer {
         return pixels;
     }
 
-    private static void saveDimension(String dim) {
-        Map<Long, int[]> dimMap = EXPLORED_CHUNKS.get(dim);
-        if (dimMap == null || dimMap.isEmpty()) return;
-        try {
-            Files.createDirectories(FOG_DIR);
-            Path file = FOG_DIR.resolve(dim.replace(":", "_") + ".dat");
-            try (DataOutputStream dos = new DataOutputStream(new BufferedOutputStream(Files.newOutputStream(file)))) {
-                dos.writeInt(dimMap.size());
-                for (Map.Entry<Long, int[]> e : dimMap.entrySet()) {
-                    dos.writeLong(e.getKey());
-                    for (int px : e.getValue()) dos.writeInt(px);
+    private static void saveDimensionAsync(String storageKey, Map<Long, int[]> snapshot) {
+        if (snapshot.isEmpty()) return;
+        isSavingNow = true;
+        CompletableFuture.runAsync(() -> {
+            try {
+                Files.createDirectories(FOG_DIR);
+                Path file = FOG_DIR.resolve(storageKey + ".dat");
+                try (DataOutputStream dos = new DataOutputStream(new BufferedOutputStream(Files.newOutputStream(file)))) {
+                    dos.writeInt(snapshot.size());
+                    for (Map.Entry<Long, int[]> e : snapshot.entrySet()) {
+                        dos.writeLong(e.getKey());
+                        for (int px : e.getValue()) dos.writeInt(px);
+                    }
                 }
+            } catch (Exception ignored) {
+            } finally {
+                isSavingNow = false;
             }
-        } catch (Exception ignored) {}
+        });
     }
 
-    private static void loadDimension(String dim) {
-        Path file = FOG_DIR.resolve(dim.replace(":", "_") + ".dat");
+    private static void loadDimension(String storageKey) {
+        Path file = FOG_DIR.resolve(storageKey + ".dat");
         if (!Files.exists(file)) return;
-        Map<Long, int[]> dimMap = EXPLORED_CHUNKS.computeIfAbsent(dim, k -> new HashMap<>());
+        Map<Long, int[]> dimMap = EXPLORED_CHUNKS.computeIfAbsent(storageKey, k -> new ConcurrentHashMap<>());
         try (DataInputStream dis = new DataInputStream(new BufferedInputStream(Files.newInputStream(file)))) {
             int count = dis.readInt();
             for (int i = 0; i < count; i++) {
@@ -292,7 +333,7 @@ public class WorldMapRenderer {
     }
 
     private static void drawCircleOutline(GuiGraphics g, int cx, int cy, int r, int color) {
-        int steps = Math.max(36, r * 2);
+        int steps = Math.min(90, Math.max(32, r));
         for (int i = 0; i < steps; i++) {
             double ang = (2.0 * Math.PI * i) / steps;
             int px = cx + (int) Math.round(Math.cos(ang) * r);

@@ -4,6 +4,8 @@ import com.mojang.blaze3d.platform.InputConstants;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.DeathScreen;
+import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraftforge.api.distmarker.Dist;
@@ -11,6 +13,7 @@ import net.minecraftforge.client.event.ClientPlayerNetworkEvent;
 import net.minecraftforge.client.event.InputEvent;
 import net.minecraftforge.client.event.RegisterGuiOverlaysEvent;
 import net.minecraftforge.client.event.RegisterKeyMappingsEvent;
+import net.minecraftforge.client.event.ScreenEvent;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.RegisterCommandsEvent;
 import net.minecraftforge.event.TickEvent;
@@ -57,6 +60,8 @@ public class CombatMarkerMod {
         ClientConfig.load();
         WaypointManager.load();
         RecipeAndNoteManager.load();
+        SpawnPointManager.load();
+        DiscordBridge.load();
     }
 
     private void onRegisterCommands(RegisterCommandsEvent event) {
@@ -77,7 +82,7 @@ public class CombatMarkerMod {
         @SubscribeEvent
         public static void registerKeys(RegisterKeyMappingsEvent event) {
             OPEN_PARTY_KEY = new KeyMapping(
-                    "Открыть меню отряда, крафтов и настроек",
+                    "Открыть меню отряда, крафтов и Discord",
                     InputConstants.Type.KEYSYM,
                     GLFW.GLFW_KEY_P,
                     "Combat Marker"
@@ -105,13 +110,22 @@ public class CombatMarkerMod {
         private static boolean wasDead = false;
         private static int exploreTick = 0;
 
-        // Очищаем могилы и кэш при выходе из мира/сервера, чтобы старые могилы с других миров не отображались
+        // Когда открывается экран смерти — перехватываем его и открываем карту выбора точки спавна!
+        @SubscribeEvent
+        public static void onScreenOpen(ScreenEvent.Opening event) {
+            if (event.getScreen() instanceof DeathScreen) {
+                SpawnPointManager.isChoosingRespawn = true;
+                event.setNewScreen(new PartyScreen(1));
+            }
+        }
+
         @SubscribeEvent
         public static void onClientLogout(ClientPlayerNetworkEvent.LoggingOut event) {
             WaypointManager.WAYPOINTS.removeIf(w -> w.isDeath || w.isServerGrave || w.isShared);
             WaypointManager.ROUTE_IDS.clear();
             WorldMapRenderer.clearCache();
             CombatHudOverlay.clientTicksLeft = 0;
+            SpawnPointManager.isChoosingRespawn = false;
         }
 
         @SubscribeEvent
@@ -119,12 +133,19 @@ public class CombatMarkerMod {
             WaypointManager.WAYPOINTS.removeIf(w -> w.isDeath || w.isServerGrave || w.isShared);
             WaypointManager.ROUTE_IDS.clear();
             WorldMapRenderer.clearCache();
+            SpawnPointManager.isChoosingRespawn = false;
         }
 
         @SubscribeEvent
         public static void onKeyInput(InputEvent.Key event) {
             Minecraft mc = Minecraft.getInstance();
             if (mc.player == null || mc.screen != null) return;
+
+            // Связка Ctrl + B рядом с кроватью устанавливает точку спавна
+            if (event.getKey() == GLFW.GLFW_KEY_B && event.getAction() == GLFW.GLFW_PRESS && Screen.hasControlDown()) {
+                SpawnPointManager.tryBindNearBed("");
+                return;
+            }
 
             if (ClientModEvents.OPEN_PARTY_KEY != null && ClientModEvents.OPEN_PARTY_KEY.consumeClick()) {
                 mc.setScreen(new PartyScreen(0));
@@ -151,7 +172,8 @@ public class CombatMarkerMod {
                 return;
             }
 
-            // Каждые 15 тиков открываем физическую карту в радиусе 100 блоков вокруг игрока
+            DiscordBridge.tickClient();
+
             exploreTick++;
             if (exploreTick >= 15) {
                 exploreTick = 0;
@@ -162,12 +184,13 @@ public class CombatMarkerMod {
             if (isDead && !wasDead) {
                 String dim = mc.player.level().dimension().location().getPath();
                 WaypointManager.setLocalDeathFallback(mc.player.getX(), mc.player.getY(), mc.player.getZ(), dim);
-            }
-            wasDead = isDead;
-
-            if (!isDead) {
+                SpawnPointManager.isChoosingRespawn = true;
+                mc.setScreen(new PartyScreen(1));
+            } else if (!isDead) {
+                SpawnPointManager.isChoosingRespawn = false;
                 WaypointManager.tickAutoAdvance(mc.player);
             }
+            wasDead = isDead;
         }
     }
 }

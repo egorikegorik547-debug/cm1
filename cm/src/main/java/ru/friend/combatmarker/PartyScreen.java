@@ -1,5 +1,6 @@
 ﻿package ru.friend.combatmarker;
 
+import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
@@ -12,6 +13,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraftforge.registries.ForgeRegistries;
+import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -28,12 +30,18 @@ public class PartyScreen extends Screen {
     );
     public static boolean needsRebuild = false;
 
-    private int activeTab; // 0 = ОТРЯД, 1 = КАРТА, 2 = ЛОГИ, 3 = НАСТР, 4 = КРАФТЫ
-    private int panelW = 420;
-    private int panelH = 310;
+    private int activeTab;
+    private int panelW = 440;
+    private int panelH = 316;
     private long openTime = 0;
+
     private EditBox waypointNameBox;
     private EditBox noteInputBox;
+    private EditBox discordMsgBox;
+    private EditBox discordTokenBox;
+    private EditBox discordChannelBox;
+    private boolean showDiscordSetup = false;
+
     private final List<BgParticle> particles = new ArrayList<>();
 
     private double mapCamX = 0;
@@ -41,7 +49,7 @@ public class PartyScreen extends Screen {
     private boolean mapCentered = false;
     private double mapZoom = 1.25;
     private boolean isDraggingMap = false;
-    private boolean terrainMapMode = true; // true = Физическая карта (блоки + туман войны 100м + мобы 50м)
+    private boolean terrainMapMode = true;
 
     private static class BgParticle {
         float x, y, speedY, size;
@@ -126,11 +134,11 @@ public class PartyScreen extends Screen {
 
     private void updatePanelSize() {
         if (activeTab == 1) {
-            panelW = Math.min(this.width - 20, 580);
-            panelH = Math.min(this.height - 20, 350);
+            panelW = Math.min(this.width - 16, 600);
+            panelH = Math.min(this.height - 16, 360);
         } else {
-            panelW = 420;
-            panelH = 310;
+            panelW = 456;
+            panelH = 316;
         }
     }
 
@@ -142,31 +150,39 @@ public class PartyScreen extends Screen {
         int top = (this.height - panelH) / 2;
         UUID selfId = Minecraft.getInstance().player != null ? Minecraft.getInstance().player.getUUID() : UUID.randomUUID();
 
-        this.addRenderableWidget(new StyledButton(left + panelW - 26, top + 8, 18, 20,
-                Component.literal("✕"), 0xEF476F, b -> this.onClose()));
+        if (!SpawnPointManager.isChoosingRespawn) {
+            this.addRenderableWidget(new StyledButton(left + panelW - 24, top + 8, 18, 20,
+                    Component.literal("✕"), 0xEF476F, b -> this.onClose()));
+        }
 
-        int tabX = left + 98;
-        this.addRenderableWidget(new StyledButton(tabX, top + 8, 56, 20,
-                Component.literal("⚔ ОТРЯД"), activeTab == 0 ? theme.primary : 0x334155, b -> {
+        int tabX = left + 86;
+        this.addRenderableWidget(new StyledButton(tabX, top + 8, 52, 20,
+                Component.literal("⚔ ПАТИ"), activeTab == 0 ? theme.primary : 0x334155, b -> {
             activeTab = 0;
             rebuildButtons();
         }));
-        this.addRenderableWidget(new StyledButton(tabX + 58, top + 8, 58, 20,
+        this.addRenderableWidget(new StyledButton(tabX + 54, top + 8, 54, 20,
                 Component.literal("🗺 КАРТА"), activeTab == 1 ? theme.positive : 0x334155, b -> {
             activeTab = 1;
             rebuildButtons();
         }));
-        this.addRenderableWidget(new StyledButton(tabX + 118, top + 8, 62, 20,
-                Component.literal("📋 КРАФТЫ"), activeTab == 4 ? 0x00BBF9 : 0x334155, b -> {
+        this.addRenderableWidget(new StyledButton(tabX + 110, top + 8, 58, 20,
+                Component.literal("📋 КРАФТ"), activeTab == 4 ? 0x00BBF9 : 0x334155, b -> {
             activeTab = 4;
             rebuildButtons();
         }));
-        this.addRenderableWidget(new StyledButton(tabX + 182, top + 8, 54, 20,
+        this.addRenderableWidget(new StyledButton(tabX + 170, top + 8, 62, 20,
+                Component.literal("💬 DISCORD"), activeTab == 5 ? 0x5865F2 : 0x334155, b -> {
+            activeTab = 5;
+            if (!DiscordBridge.isConfigured()) showDiscordSetup = true;
+            rebuildButtons();
+        }));
+        this.addRenderableWidget(new StyledButton(tabX + 234, top + 8, 48, 20,
                 Component.literal("📜 ЛОГИ"), activeTab == 2 ? 0xFFB703 : 0x334155, b -> {
             activeTab = 2;
             rebuildButtons();
         }));
-        this.addRenderableWidget(new StyledButton(tabX + 238, top + 8, 54, 20,
+        this.addRenderableWidget(new StyledButton(tabX + 284, top + 8, 52, 20,
                 Component.literal("⚙ НАСТР"), activeTab == 3 ? theme.secondary : 0x334155, b -> {
             activeTab = 3;
             rebuildButtons();
@@ -180,6 +196,8 @@ public class PartyScreen extends Screen {
             buildSettingsTab(left, top, theme);
         } else if (activeTab == 4) {
             buildCraftsAndNotesTab(left, top, theme);
+        } else if (activeTab == 5) {
+            buildDiscordTab(left, top, theme);
         }
     }
 
@@ -231,22 +249,30 @@ public class PartyScreen extends Screen {
 
     private void buildMapTab(int left, int top, ClientConfig.Theme theme) {
         int y = top + 41;
-        int sideW = 184;
+        int sideW = 192;
         int listX = left + panelW - sideW - 10;
 
-        waypointNameBox = new EditBox(this.font, left + 10, y, 134, 18, Component.literal("Название"));
+        waypointNameBox = new EditBox(this.font, left + 10, y, 118, 18, Component.literal("Название"));
         waypointNameBox.setMaxLength(22);
-        waypointNameBox.setHint(Component.literal("Имя метки..."));
+        waypointNameBox.setHint(Component.literal("Имя метки/спавна..."));
         this.addRenderableWidget(waypointNameBox);
 
-        this.addRenderableWidget(new StyledButton(left + 148, y, 64, 18,
-                Component.literal("+ Здесь"), theme.positive, b -> {
+        this.addRenderableWidget(new StyledButton(left + 131, y, 54, 18,
+                Component.literal("+ Метка"), theme.positive, b -> {
             String title = waypointNameBox != null ? waypointNameBox.getValue() : "";
             WaypointManager.addHere(title);
             rebuildButtons();
         }));
 
-        this.addRenderableWidget(new StyledButton(left + 216, y, 54, 18,
+        this.addRenderableWidget(new StyledButton(left + 188, y, 64, 18,
+                Component.literal("🛏 +Спавн"), 0xF59E0B, b -> {
+            String title = waypointNameBox != null ? waypointNameBox.getValue() : "";
+            if (SpawnPointManager.tryBindNearBed(title)) {
+                rebuildButtons();
+            }
+        }));
+
+        this.addRenderableWidget(new StyledButton(left + 255, y, 36, 18,
                 Component.literal("◎ Я"), theme.secondary, b -> {
             if (Minecraft.getInstance().player != null) {
                 mapCamX = Minecraft.getInstance().player.getX();
@@ -254,17 +280,42 @@ public class PartyScreen extends Screen {
             }
         }));
 
-        String modeTxt = terrainMapMode ? "🧱 Блоки+Мобы" : "▦ Сетка";
+        String modeTxt = terrainMapMode ? "🧱 Блоки" : "▦ Сетка";
         int modeCol = terrainMapMode ? theme.primary : 0x475569;
-        this.addRenderableWidget(new StyledButton(left + 274, y, 98, 18,
+        this.addRenderableWidget(new StyledButton(left + 294, y, 64, 18,
                 Component.literal(modeTxt), modeCol, b -> {
             terrainMapMode = !terrainMapMode;
             rebuildButtons();
         }));
 
         int rowY = y + 36;
+        List<SpawnPointManager.SpawnPoint> spawns = SpawnPointManager.getCurrentWorldSpawns();
+
+        for (SpawnPointManager.SpawnPoint sp : spawns) {
+            if (rowY + 24 > top + panelH - 34) break;
+            if (SpawnPointManager.isChoosingRespawn) {
+                this.addRenderableWidget(new StyledButton(listX + sideW - 76, rowY, 74, 18,
+                        Component.literal("⚡ СПАВН"), 0x06D6A0, b -> {
+                    triggerRespawnAt(sp);
+                }));
+            } else {
+                this.addRenderableWidget(new StyledButton(listX + sideW - 58, rowY, 36, 18,
+                        Component.literal("◎"), theme.secondary, b -> {
+                    mapCamX = sp.bx;
+                    mapCamZ = sp.bz;
+                }));
+                this.addRenderableWidget(new StyledButton(listX + sideW - 20, rowY, 18, 18,
+                        Component.literal("✕"), 0xEF476F, b -> {
+                    SpawnPointManager.removeSpawn(sp.id);
+                    rebuildButtons();
+                }));
+            }
+            rowY += 23;
+        }
+
+        rowY += 14;
         for (WaypointManager.Waypoint wp : WaypointManager.WAYPOINTS) {
-            if (rowY + 24 > top + panelH - 32) break;
+            if (rowY + 23 > top + panelH - 34) break;
 
             int routeIdx = WaypointManager.ROUTE_IDS.indexOf(wp.id);
             boolean inRoute = routeIdx >= 0;
@@ -283,10 +334,20 @@ public class PartyScreen extends Screen {
                 rebuildButtons();
             }));
 
-            rowY += 24;
+            rowY += 23;
         }
 
-        if (!WaypointManager.ROUTE_IDS.isEmpty()) {
+        if (SpawnPointManager.isChoosingRespawn) {
+            this.addRenderableWidget(new StyledButton(listX + 6, top + panelH - 27, sideW - 12, 20,
+                    Component.literal("↺ Обычный респавн"), 0xEF476F, b -> {
+                Minecraft mc = Minecraft.getInstance();
+                if (mc.player != null) {
+                    mc.player.respawn();
+                }
+                SpawnPointManager.isChoosingRespawn = false;
+                this.onClose();
+            }));
+        } else if (!WaypointManager.ROUTE_IDS.isEmpty()) {
             this.addRenderableWidget(new StyledButton(listX + 10, top + panelH - 26, sideW - 20, 18,
                     Component.literal("✖ Сброс пути (" + WaypointManager.ROUTE_IDS.size() + ")"), 0xEF476F, b -> {
                 WaypointManager.clearRoute();
@@ -295,21 +356,114 @@ public class PartyScreen extends Screen {
         }
     }
 
+    private void triggerRespawnAt(SpawnPointManager.SpawnPoint sp) {
+        CombatMarkerMod.CHANNEL.sendToServer(PartyActionPacket.respawnAtBed(sp.name, sp.dimension, sp.bx, sp.by, sp.bz));
+        SpawnPointManager.isChoosingRespawn = false;
+        this.onClose();
+    }
+
+    private void buildDiscordTab(int left, int top, ClientConfig.Theme theme) {
+        int padX = left + 12;
+        int innerW = panelW - 24;
+
+        this.addRenderableWidget(new StyledButton(left + panelW - 118, top + 40, 106, 18,
+                Component.literal(showDiscordSetup ? "💬 Вернуться в чат" : "⚙ Настроить бота"), 0x5865F2, b -> {
+            showDiscordSetup = !showDiscordSetup;
+            rebuildButtons();
+        }));
+
+        if (showDiscordSetup) {
+            int y = top + 76;
+            discordTokenBox = new EditBox(this.font, padX, y, innerW - 76, 18, Component.literal("Bot Token"));
+            discordTokenBox.setMaxLength(120);
+            discordTokenBox.setValue(DiscordBridge.botToken);
+            discordTokenBox.setHint(Component.literal("Вставьте Bot Token из Discord Developer Portal..."));
+            this.addRenderableWidget(discordTokenBox);
+
+            this.addRenderableWidget(new StyledButton(padX + innerW - 72, y, 72, 18,
+                    Component.literal("📋 Вставить"), theme.secondary, b -> {
+                String clip = Minecraft.getInstance().keyboardHandler.getClipboard();
+                if (clip != null && !clip.isEmpty()) {
+                    discordTokenBox.setValue(clip.trim());
+                }
+            }));
+
+            y += 38;
+            discordChannelBox = new EditBox(this.font, padX, y, innerW - 76, 18, Component.literal("Channel ID"));
+            discordChannelBox.setMaxLength(40);
+            discordChannelBox.setValue(DiscordBridge.channelId);
+            discordChannelBox.setHint(Component.literal("Вставьте ID текстового канала Discord..."));
+            this.addRenderableWidget(discordChannelBox);
+
+            this.addRenderableWidget(new StyledButton(padX + innerW - 72, y, 72, 18,
+                    Component.literal("📋 Вставить"), theme.secondary, b -> {
+                String clip = Minecraft.getInstance().keyboardHandler.getClipboard();
+                if (clip != null && !clip.isEmpty()) {
+                    discordChannelBox.setValue(clip.trim());
+                }
+            }));
+
+            y += 28;
+            addToggleBtn(padX, y, innerW, "Дублировать сообщения из Discord в игровой чат", DiscordBridge.mirrorToGameChat,
+                    () -> DiscordBridge.mirrorToGameChat = !DiscordBridge.mirrorToGameChat);
+
+            y += 26;
+            this.addRenderableWidget(new StyledButton(left + (panelW - 190) / 2, y, 190, 22,
+                    Component.literal("✔ Сохранить и подключиться"), 0x06D6A0, b -> {
+                DiscordBridge.botToken = discordTokenBox.getValue().trim();
+                DiscordBridge.channelId = discordChannelBox.getValue().trim();
+                DiscordBridge.save();
+                showDiscordSetup = false;
+                DiscordBridge.fetchMessagesAsync();
+                rebuildButtons();
+            }));
+        } else {
+            int inputY = top + panelH - 28;
+            discordMsgBox = new EditBox(this.font, padX, inputY, innerW - 144, 18, Component.literal("Сообщение"));
+            discordMsgBox.setMaxLength(200);
+            discordMsgBox.setHint(Component.literal("Написать в Discord (Ctrl+V работает)..."));
+            this.addRenderableWidget(discordMsgBox);
+
+            this.addRenderableWidget(new StyledButton(padX + innerW - 140, inputY, 64, 18,
+                    Component.literal("📋 Вставить"), theme.secondary, b -> {
+                String clip = Minecraft.getInstance().keyboardHandler.getClipboard();
+                if (clip != null && !clip.isEmpty() && discordMsgBox != null) {
+                    discordMsgBox.insertText(clip);
+                }
+            }));
+
+            this.addRenderableWidget(new StyledButton(padX + innerW - 72, inputY, 72, 18,
+                    Component.literal("➤ Отправить"), 0x5865F2, b -> {
+                sendDiscordInput();
+            }));
+        }
+    }
+
+    private void sendDiscordInput() {
+        if (discordMsgBox == null) return;
+        String text = discordMsgBox.getValue().trim();
+        if (text.isEmpty()) return;
+        String sender = Minecraft.getInstance().player != null
+                ? Minecraft.getInstance().player.getName().getString()
+                : "Player";
+        DiscordBridge.sendMessageAsync(sender, text);
+        discordMsgBox.setValue("");
+    }
     private void buildCraftsAndNotesTab(int left, int top, ClientConfig.Theme theme) {
         int col1X = left + 12;
-        int col2X = left + 224;
+        int col2X = left + 234;
         int y = top + 56;
 
         int ry = y;
         for (RecipeAndNoteManager.PinnedRecipe rec : RecipeAndNoteManager.PINNED_RECIPES) {
             if (ry + 58 > top + panelH - 12) break;
             boolean isHud = rec.id.equals(RecipeAndNoteManager.hudPinnedRecipeId);
-            this.addRenderableWidget(new StyledButton(col1X + 110, ry + 6, 62, 18,
+            this.addRenderableWidget(new StyledButton(col1X + 114, ry + 6, 66, 18,
                     Component.literal(isHud ? "📌 На HUD" : "На экран"), isHud ? theme.positive : theme.secondary, b -> {
                 RecipeAndNoteManager.toggleHudPin(rec.id);
                 rebuildButtons();
             }));
-            this.addRenderableWidget(new StyledButton(col1X + 176, ry + 6, 20, 18,
+            this.addRenderableWidget(new StyledButton(col1X + 184, ry + 6, 20, 18,
                     Component.literal("✕"), 0xEF476F, b -> {
                 RecipeAndNoteManager.removeRecipe(rec.id);
                 rebuildButtons();
@@ -317,12 +471,12 @@ public class PartyScreen extends Screen {
             ry += 62;
         }
 
-        noteInputBox = new EditBox(this.font, col2X, y, 134, 18, Component.literal("Заметка"));
+        noteInputBox = new EditBox(this.font, col2X, y, 152, 18, Component.literal("Заметка"));
         noteInputBox.setMaxLength(48);
         noteInputBox.setHint(Component.literal("Новая заметка..."));
         this.addRenderableWidget(noteInputBox);
 
-        this.addRenderableWidget(new StyledButton(col2X + 138, y, 46, 18,
+        this.addRenderableWidget(new StyledButton(col2X + 156, y, 52, 18,
                 Component.literal("+ Идея"), theme.positive, b -> {
             if (noteInputBox != null) {
                 RecipeAndNoteManager.addNote(noteInputBox.getValue());
@@ -334,7 +488,7 @@ public class PartyScreen extends Screen {
         for (int i = 0; i < RecipeAndNoteManager.NOTES.size(); i++) {
             if (ny + 20 > top + panelH - 12) break;
             final int idx = i;
-            this.addRenderableWidget(new StyledButton(col2X + 166, ny, 18, 16,
+            this.addRenderableWidget(new StyledButton(col2X + 190, ny, 18, 16,
                     Component.literal("✕"), 0xEF476F, b -> {
                 RecipeAndNoteManager.removeNote(idx);
                 rebuildButtons();
@@ -344,12 +498,12 @@ public class PartyScreen extends Screen {
     }
 
     private void buildSettingsTab(int left, int top, ClientConfig.Theme theme) {
-        int col1X = left + 14;
-        int col2X = left + 214;
-        int btnW = 192;
+        int col1X = left + 16;
+        int col2X = left + 232;
+        int btnW = 206;
         int y = top + 44;
 
-        this.addRenderableWidget(new StyledButton(col1X, y, panelW - 28, 20,
+        this.addRenderableWidget(new StyledButton(col1X, y, panelW - 32, 20,
                 Component.literal("🎨 Визуальная тема: " + theme.title), theme.primary, b -> {
             ClientConfig.cycleTheme();
             rebuildButtons();
@@ -417,16 +571,45 @@ public class PartyScreen extends Screen {
     }
 
     @Override
+    public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        if (activeTab == 5 && !showDiscordSetup && (keyCode == GLFW.GLFW_KEY_ENTER || keyCode == GLFW.GLFW_KEY_KP_ENTER)) {
+            if (discordMsgBox != null && discordMsgBox.isFocused()) {
+                sendDiscordInput();
+                return true;
+            }
+        }
+        if (keyCode == GLFW.GLFW_KEY_ESCAPE && SpawnPointManager.isChoosingRespawn) {
+            return true;
+        }
+        return super.keyPressed(keyCode, scanCode, modifiers);
+    }
+
+    @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
         if (activeTab == 1) {
             int[] mapBox = getMapBounds();
             if (mouseX >= mapBox[0] && mouseX <= mapBox[0] + mapBox[2] && mouseY >= mapBox[1] && mouseY <= mapBox[1] + mapBox[3]) {
+                int mapCx = mapBox[0] + mapBox[2] / 2;
+                int mapCy = mapBox[1] + mapBox[3] / 2;
+
+                if (button == 0 && SpawnPointManager.isChoosingRespawn) {
+                    Minecraft mc = Minecraft.getInstance();
+                    String myDim = mc.player != null ? mc.player.level().dimension().location().getPath() : "overworld";
+                    for (SpawnPointManager.SpawnPoint sp : SpawnPointManager.getCurrentWorldSpawns()) {
+                        if (!sp.dimension.equals(myDim)) continue;
+                        int sx = mapCx + (int) ((sp.bx - mapCamX) * mapZoom);
+                        int sy = mapCy + (int) ((sp.bz - mapCamZ) * mapZoom);
+                        if (Math.abs(mouseX - sx) <= 10 && Math.abs(mouseY - sy) <= 10) {
+                            triggerRespawnAt(sp);
+                            return true;
+                        }
+                    }
+                }
+
                 if (button == 0) {
                     isDraggingMap = true;
                     return true;
                 } else if (button == 1) {
-                    int mapCx = mapBox[0] + mapBox[2] / 2;
-                    int mapCy = mapBox[1] + mapBox[3] / 2;
                     double worldX = mapCamX + (mouseX - mapCx) / mapZoom;
                     double worldZ = mapCamZ + (mouseY - mapCy) / mapZoom;
                     Minecraft mc = Minecraft.getInstance();
@@ -435,6 +618,30 @@ public class PartyScreen extends Screen {
                         String title = waypointNameBox != null ? waypointNameBox.getValue() : "";
                         WaypointManager.addAtCoords(title, worldX, mc.player.getY(), worldZ, dim);
                         rebuildButtons();
+                    }
+                    return true;
+                }
+            }
+        } else if (activeTab == 5 && !showDiscordSetup && button == 0) {
+            int left = (this.width - panelW) / 2;
+            int top = (this.height - panelH) / 2;
+            int chatTop = top + 62;
+            int chatBottom = top + panelH - 34;
+            if (mouseX >= left + 12 && mouseX <= left + panelW - 12 && mouseY >= chatTop && mouseY <= chatBottom) {
+                int lineH = 14;
+                int maxLines = (chatBottom - chatTop - 6) / lineH;
+                int startIdx = Math.max(0, DiscordBridge.MESSAGES.size() - maxLines);
+                int clickedRow = (int) ((mouseY - chatTop - 4) / lineH);
+                int msgIndex = startIdx + clickedRow;
+                if (msgIndex >= startIdx && msgIndex < DiscordBridge.MESSAGES.size()) {
+                    DiscordBridge.DiscordMsg clicked = DiscordBridge.MESSAGES.get(msgIndex);
+                    Minecraft.getInstance().keyboardHandler.setClipboard(clicked.content);
+                    if (Minecraft.getInstance().player != null) {
+                        Minecraft.getInstance().player.displayClientMessage(
+                                Component.literal("📋 Скопировано: " + clicked.content)
+                                        .withStyle(ChatFormatting.AQUA),
+                                true
+                        );
                     }
                     return true;
                 }
@@ -475,7 +682,7 @@ public class PartyScreen extends Screen {
     private int[] getMapBounds() {
         int left = (this.width - panelW) / 2;
         int top = (this.height - panelH) / 2;
-        int sideW = 184;
+        int sideW = 192;
         int mapX = left + 10;
         int mapY = top + 65;
         int mapW = panelW - sideW - 26;
@@ -513,7 +720,7 @@ public class PartyScreen extends Screen {
             g.fill(left - i * 2, top - i * 2, left + panelW + i * 2, top + panelH + i * 2, (a << 24) | theme.primary);
         }
 
-        int borderColor = (0xFF << 24) | theme.primary;
+        int borderColor = SpawnPointManager.isChoosingRespawn ? 0xFFFF2A2A : ((0xFF << 24) | theme.primary);
         g.fill(left - 1, top - 1, left + panelW + 1, top + panelH + 1, borderColor);
         g.fill(left, top, left + panelW, top + panelH, 0xF40D1018);
 
@@ -527,7 +734,8 @@ public class PartyScreen extends Screen {
 
         g.fill(left, top, left + panelW, top + 36, 0xFF151B29);
         g.fill(left, top + 35, left + panelW, top + 36, borderColor);
-        g.drawString(this.font, "⚔ COMBAT MARKER", left + 10, top + 14, 0xFFFFFFFF, true);
+        String headerTitle = SpawnPointManager.isChoosingRespawn ? "☠ ВЫБОР СПАВНА" : "⚔ COMBAT MARKER";
+        g.drawString(this.font, headerTitle, left + 8, top + 14, SpawnPointManager.isChoosingRespawn ? 0xFFFF758F : 0xFFFFFFFF, true);
 
         if (activeTab == 0) {
             renderPartyTabContent(g, mc, left, top, mouseX, mouseY, theme);
@@ -537,12 +745,60 @@ public class PartyScreen extends Screen {
             renderLogsAndStatsContent(g, left, top, theme);
         } else if (activeTab == 4) {
             renderCraftsAndNotesContent(g, mc, left, top, theme);
+        } else if (activeTab == 5) {
+            renderDiscordTabContent(g, left, top, mouseX, mouseY, theme);
         }
 
         g.pose().pushPose();
         g.pose().translate(0, slideOffset, 0);
         super.render(g, mouseX, mouseY - slideOffset, partialTick);
         g.pose().popPose();
+    }
+
+    private void renderDiscordTabContent(GuiGraphics g, int left, int top, int mouseX, int mouseY, ClientConfig.Theme theme) {
+        int padX = left + 12;
+        int innerW = panelW - 24;
+
+        int stCol = DiscordBridge.isConnected ? 0xFF06D6A0 : 0xFFFFD166;
+        g.drawString(this.font, DiscordBridge.statusText, padX, top + 45, stCol, true);
+
+        if (showDiscordSetup) {
+            g.drawString(this.font, "1. Bot Token (из Discord Developer Portal -> Bot):", padX, top + 64, 0xFFE2E8F0, false);
+            g.drawString(this.font, "2. ID текстового канала (ПКМ по каналу -> Копировать ID):", padX, top + 102, 0xFFE2E8F0, false);
+            g.drawString(this.font, "Совет: включите 'Message Content Intent' в настройках бота.", padX, top + 188, 0xFF94A3B8, false);
+        } else {
+            int chatTop = top + 62;
+            int chatBottom = top + panelH - 34;
+            g.fill(padX, chatTop, padX + innerW, chatBottom, 0x88090C14);
+            g.fill(padX, chatTop, padX + innerW, chatTop + 1, (0x88 << 24) | theme.primary);
+
+            if (DiscordBridge.MESSAGES.isEmpty()) {
+                g.drawString(this.font, "Сообщений пока нет. Нажмите '⚙ Настроить бота' справа сверху.", padX + 8, chatTop + 10, 0xFF94A3B8, false);
+            } else {
+                int lineH = 14;
+                int maxLines = (chatBottom - chatTop - 6) / lineH;
+                int startIdx = Math.max(0, DiscordBridge.MESSAGES.size() - maxLines);
+                int curY = chatTop + 4;
+
+                for (int i = startIdx; i < DiscordBridge.MESSAGES.size(); i++) {
+                    DiscordBridge.DiscordMsg m = DiscordBridge.MESSAGES.get(i);
+                    boolean rowHover = mouseX >= padX && mouseX <= padX + innerW && mouseY >= curY - 1 && mouseY <= curY + lineH - 2;
+                    if (rowHover) {
+                        g.fill(padX + 2, curY - 1, padX + innerW - 2, curY + lineH - 2, 0x445865F2);
+                    }
+                    String prefix = "[" + m.author + "]: ";
+                    g.drawString(this.font, prefix, padX + 6, curY + 2, 0xFF7289DA, true);
+                    int prefixW = this.font.width(prefix);
+                    String body = m.content;
+                    int maxBodyW = innerW - prefixW - 14;
+                    while (this.font.width(body) > maxBodyW && body.length() > 3) {
+                        body = body.substring(0, body.length() - 1);
+                    }
+                    g.drawString(this.font, body, padX + 6 + prefixW, curY + 2, 0xFFF1FAEE, false);
+                    curY += lineH;
+                }
+            }
+        }
     }
 
     private void renderPartyTabContent(GuiGraphics g, Minecraft mc, int left, int top, int mouseX, int mouseY, ClientConfig.Theme theme) {
@@ -661,6 +917,24 @@ public class PartyScreen extends Screen {
             prevSy = sy;
         }
 
+        for (SpawnPointManager.SpawnPoint sp : SpawnPointManager.getCurrentWorldSpawns()) {
+            if (!sp.dimension.equals(myDim)) continue;
+            int sx = mapCx + (int) ((sp.bx - mapCamX) * mapZoom);
+            int sy = mapCy + (int) ((sp.bz - mapCamZ) * mapZoom);
+
+            double pulse = (Math.sin(now / 160.0) + 1.0) / 2.0;
+            int bedCol = SpawnPointManager.isChoosingRespawn
+                    ? (((int) (185 + pulse * 70) << 24) | 0x06D6A0)
+                    : 0xFF38BDF8;
+            g.fill(sx - 6, sy - 5, sx + 7, sy + 6, 0xFF000000);
+            g.fill(sx - 5, sy - 4, sx + 6, sy + 5, bedCol);
+            g.fill(sx - 4, sy - 3, sx - 1, sy, 0xFFFFFFFF);
+
+            double dist = Math.hypot(sp.bx - mc.player.getX(), sp.bz - mc.player.getZ());
+            String bedLbl = "🛏 " + sp.name + " [" + (int) dist + "м]";
+            g.drawCenteredString(this.font, bedLbl, sx, sy + 7, SpawnPointManager.isChoosingRespawn ? 0xFF06D6A0 : 0xFF7DD3FC);
+        }
+
         for (WaypointManager.Waypoint wp : WaypointManager.WAYPOINTS) {
             if (!wp.dimension.equals(myDim)) continue;
             int sx = mapCx + (int) ((wp.x - mapCamX) * mapZoom);
@@ -709,49 +983,73 @@ public class PartyScreen extends Screen {
         g.disableScissor();
 
         g.fill(mapX, mapY + mapH - 13, mapX + mapW, mapY + mapH, 0xAA090C14);
-        String hint = terrainMapMode
-                ? "Радиус разведки: 100м • 🔴Враг 🟢Мирный (50м) • ПКМ: метка"
-                : "ЛКМ: двигать • Колёсико: зум • ПКМ: поставить метку";
-        if (mouseX >= mapX && mouseX <= mapX + mapW && mouseY >= mapY && mouseY <= mapY + mapH) {
+        String hint = SpawnPointManager.isChoosingRespawn
+                ? "⚡ ВЫ ПОГИБЛИ! Кликните по кровати 🛏 на карте для возрождения"
+                : "🔴Враг 🟡Нейтр 🟢Мирн • Спавн у кровати: Ctrl+B • ПКМ: метка";
+        if (!SpawnPointManager.isChoosingRespawn && mouseX >= mapX && mouseX <= mapX + mapW && mouseY >= mapY && mouseY <= mapY + mapH) {
             int hoverX = (int) (mapCamX + (mouseX - mapCx) / mapZoom);
             int hoverZ = (int) (mapCamZ + (mouseY - mapCy) / mapZoom);
-            hint = String.format("X:%d Z:%d | Зум:%.2fx | 🔴Враг 🟢Мирный | ПКМ: метка", hoverX, hoverZ, mapZoom);
+            hint = String.format("X:%d Z:%d | 🔴Враг 🟡Нейтр 🟢Мирн | Спавн: Ctrl+B", hoverX, hoverZ);
         }
-        g.drawString(this.font, hint, mapX + 4, mapY + mapH - 10, 0xFFE2E8F0, true);
+        g.drawString(this.font, hint, mapX + 4, mapY + mapH - 10, SpawnPointManager.isChoosingRespawn ? 0xFF06D6A0 : 0xFFE2E8F0, true);
 
-        int sideW = 184;
+        int sideW = 192;
         int listX = left + panelW - sideW - 10;
-        g.drawString(this.font, "МЕТКИ И МОГИЛЫ ОТРЯДА", listX, top + 64, (0xFF << 24) | theme.secondary, true);
+        g.drawString(this.font, "ТОЧКИ СПАВНА (Ctrl+B у кровати)", listX, top + 64, 0xFFF59E0B, true);
 
         int rowY = top + 77;
-        for (WaypointManager.Waypoint wp : WaypointManager.WAYPOINTS) {
-            if (rowY + 24 > top + panelH - 32) break;
-            g.fill(listX, rowY - 2, listX + sideW, rowY + 20, 0x661A2236);
-            g.fill(listX, rowY - 2, listX + 2, rowY + 20, (0xFF << 24) | (wp.color & 0xFFFFFF));
+        List<SpawnPointManager.SpawnPoint> spawns = SpawnPointManager.getCurrentWorldSpawns();
+        if (spawns.isEmpty()) {
+            g.drawString(this.font, "Нет кроватей (Ctrl+B рядом с кроватью)", listX, rowY, 0xFF778DA9, false);
+            rowY += 14;
+        } else {
+            for (SpawnPointManager.SpawnPoint sp : spawns) {
+                if (rowY + 23 > top + panelH - 34) break;
+                g.fill(listX, rowY - 2, listX + sideW, rowY + 19, 0x661A2236);
+                g.fill(listX, rowY - 2, listX + 2, rowY + 19, 0xFFF59E0B);
+                String shortSp = sp.name;
+                if (shortSp.length() > 11) {
+                    shortSp = shortSp.substring(0, 11) + "..";
+                }
+                g.drawString(this.font, "🛏 " + shortSp, listX + 6, rowY + 1, 0xFFFDE68A, true);
+                g.drawString(this.font, sp.bx + ", " + sp.bz, listX + 6, rowY + 10, 0xFF94A3B8, false);
+                rowY += 23;
+            }
+        }
 
-            String shortTitle = wp.name.length() > 14 ? wp.name.substring(0, 14) + ".." : wp.name;
+        g.drawString(this.font, "МЕТКИ И МОГИЛЫ ОТРЯДА", listX, rowY + 2, (0xFF << 24) | theme.secondary, true);
+        rowY += 14;
+        for (WaypointManager.Waypoint wp : WaypointManager.WAYPOINTS) {
+            if (rowY + 23 > top + panelH - 34) break;
+            g.fill(listX, rowY - 2, listX + sideW, rowY + 19, 0x661A2236);
+            g.fill(listX, rowY - 2, listX + 2, rowY + 19, (0xFF << 24) | (wp.color & 0xFFFFFF));
+
+            String shortTitle = wp.name;
+            if (shortTitle.length() > 14) {
+                shortTitle = shortTitle.substring(0, 14) + "..";
+            }
             g.drawString(this.font, shortTitle, listX + 6, rowY + 1, wp.isDeath ? 0xFFFFB703 : 0xFFFFFFFF, true);
             String xz = String.format("%d, %d", (int) wp.x, (int) wp.z);
-            g.drawString(this.font, xz, listX + 6, rowY + 11, 0xFF94A3B8, false);
-            rowY += 24;
+            g.drawString(this.font, xz, listX + 6, rowY + 10, 0xFF94A3B8, false);
+            rowY += 23;
         }
     }
 
     private void renderCraftsAndNotesContent(GuiGraphics g, Minecraft mc, int left, int top, ClientConfig.Theme theme) {
         int col1X = left + 12;
-        int col2X = left + 224;
+        int col2X = left + 234;
         g.drawString(this.font, "ЗАКРЕПЛЁННЫЕ РЕЦЕПТЫ (Ctrl+K в JEI)", col1X, top + 42, (0xFF << 24) | theme.primary, true);
         g.drawString(this.font, "МОИ ЗАМЕТКИ", col2X, top + 42, (0xFF << 24) | theme.secondary, true);
 
         int ry = top + 56;
         if (RecipeAndNoteManager.PINNED_RECIPES.isEmpty()) {
-            g.fill(col1X, ry, col1X + 200, ry + 36, 0x441A2236);
+            g.fill(col1X, ry, col1X + 208, ry + 36, 0x441A2236);
             g.drawString(this.font, "Откройте JEI или инвентарь,", col1X + 6, ry + 7, 0xFF94A3B8, false);
             g.drawString(this.font, "наведите на предмет и жмите Ctrl+K", col1X + 6, ry + 19, 0xFF4CC9F0, false);
         } else {
             for (RecipeAndNoteManager.PinnedRecipe rec : RecipeAndNoteManager.PINNED_RECIPES) {
                 if (ry + 58 > top + panelH - 12) break;
-                g.fill(col1X, ry, col1X + 200, ry + 56, 0x661A2236);
+                g.fill(col1X, ry, col1X + 208, ry + 56, 0x661A2236);
 
                 for (int slot = 0; slot < 9; slot++) {
                     int gx = col1X + 4 + (slot % 3) * 17;
@@ -769,7 +1067,9 @@ public class PartyScreen extends Screen {
                     ItemStack outSt = new ItemStack(outIt, rec.resultCount);
                     g.renderItem(outSt, col1X + 64, ry + 7);
                     String nm = outSt.getHoverName().getString();
-                    if (nm.length() > 14) nm = nm.substring(0, 14) + "..";
+                    if (nm.length() > 14) {
+                        nm = nm.substring(0, 14) + "..";
+                    }
                     g.drawString(this.font, nm, col1X + 62, ry + 32, 0xFFFFFFFF, true);
                 }
                 ry += 62;
@@ -779,9 +1079,11 @@ public class PartyScreen extends Screen {
         int ny = top + 80;
         for (int i = 0; i < RecipeAndNoteManager.NOTES.size(); i++) {
             if (ny + 20 > top + panelH - 12) break;
-            g.fill(col2X, ny, col2X + 164, ny + 16, 0x551A2236);
+            g.fill(col2X, ny, col2X + 186, ny + 16, 0x551A2236);
             String txt = RecipeAndNoteManager.NOTES.get(i);
-            if (txt.length() > 24) txt = txt.substring(0, 24) + "..";
+            if (txt.length() > 26) {
+                txt = txt.substring(0, 26) + "..";
+            }
             g.drawString(this.font, "• " + txt, col2X + 4, ny + 4, 0xFFF1FAEE, false);
             ny += 20;
         }
