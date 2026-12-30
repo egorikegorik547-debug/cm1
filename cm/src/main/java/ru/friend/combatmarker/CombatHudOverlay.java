@@ -33,6 +33,51 @@ public class CombatHudOverlay implements IGuiOverlay {
         }
     }
 
+        // Виджет закреплённого рецепта крафта из JEI в правом верхнем углу экрана
+    private static void renderPinnedRecipeHud(GuiGraphics g, Minecraft mc, int screenWidth) {
+        RecipeAndNoteManager.PinnedRecipe rec = RecipeAndNoteManager.getHudPinnedRecipe();
+        if (rec == null || mc.player == null) return;
+
+        net.minecraft.world.item.Item outItem = net.minecraftforge.registries.ForgeRegistries.ITEMS.getValue(rec.resultItemId);
+        if (outItem == null || outItem == net.minecraft.world.item.Items.AIR) return;
+
+        ClientConfig.Theme theme = ClientConfig.getTheme();
+        int boxW = 148;
+        int rows = rec.requiredCounts.size();
+        int boxH = 26 + rows * 16;
+        int x = screenWidth - boxW - 8;
+        int y = 8;
+
+        g.fill(x - 1, y - 1, x + boxW + 1, y + boxH + 1, (0xEE << 24) | theme.primary);
+        g.fill(x, y, x + boxW, y + boxH, 0xCC0D1018);
+
+        net.minecraft.world.item.ItemStack outStack = new net.minecraft.world.item.ItemStack(outItem, rec.resultCount);
+        g.renderItem(outStack, x + 4, y + 3);
+        String title = outStack.getHoverName().getString();
+        if (title.length() > 16) title = title.substring(0, 16) + "..";
+        g.drawString(mc.font, title, x + 23, y + 7, 0xFFFFFFFF, true);
+
+        int ry = y + 23;
+        for (java.util.Map.Entry<net.minecraft.resources.ResourceLocation, Integer> e : rec.requiredCounts.entrySet()) {
+            net.minecraft.world.item.Item ingItem = net.minecraftforge.registries.ForgeRegistries.ITEMS.getValue(e.getKey());
+            if (ingItem == null) continue;
+            net.minecraft.world.item.ItemStack ingStack = new net.minecraft.world.item.ItemStack(ingItem);
+            g.renderItem(ingStack, x + 5, ry - 2);
+
+            int have = RecipeAndNoteManager.countItemInInventory(mc.player, e.getKey());
+            int need = e.getValue();
+            boolean enough = have >= need;
+
+            String ingName = ingStack.getHoverName().getString();
+            if (ingName.length() > 11) ingName = ingName.substring(0, 11) + "..";
+            g.drawString(mc.font, ingName, x + 23, ry + 2, 0xFFE2E8F0, false);
+
+            String cnt = have + "/" + need + (enough ? " ✔" : "");
+            g.drawString(mc.font, cnt, x + boxW - 5 - mc.font.width(cnt), ry + 2, enough ? 0xFF06D6A0 : 0xFFFFD166, true);
+            ry += 16;
+        }
+    }
+
     @Override
     public void render(ForgeGui gui, GuiGraphics g, float partialTick, int screenWidth, int screenHeight) {
         Minecraft mc = Minecraft.getInstance();
@@ -42,9 +87,11 @@ public class CombatHudOverlay implements IGuiOverlay {
         float dt = Math.min(0.1f, (now - lastFrameTime) / 1000f);
         lastFrameTime = now;
 
-        if (ClientConfig.showPartyHud) {
+                if (ClientConfig.showPartyHud) {
             renderPartyMiniHud(g, mc, now);
         }
+
+        renderPinnedRecipeHud(g, mc, screenWidth);
 
         if (ClientConfig.showRouteCompass && clientTicksLeft <= 0) {
             renderRouteCompass(g, mc, screenWidth);
@@ -301,3 +348,4 @@ public class CombatHudOverlay implements IGuiOverlay {
         }
     }
 }
+

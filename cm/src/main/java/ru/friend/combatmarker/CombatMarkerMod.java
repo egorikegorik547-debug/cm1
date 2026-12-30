@@ -7,6 +7,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraftforge.api.distmarker.Dist;
+import net.minecraftforge.client.event.ClientPlayerNetworkEvent;
 import net.minecraftforge.client.event.InputEvent;
 import net.minecraftforge.client.event.RegisterGuiOverlaysEvent;
 import net.minecraftforge.client.event.RegisterKeyMappingsEvent;
@@ -55,6 +56,7 @@ public class CombatMarkerMod {
     private void clientSetup(final FMLClientSetupEvent event) {
         ClientConfig.load();
         WaypointManager.load();
+        RecipeAndNoteManager.load();
     }
 
     private void onRegisterCommands(RegisterCommandsEvent event) {
@@ -75,7 +77,7 @@ public class CombatMarkerMod {
         @SubscribeEvent
         public static void registerKeys(RegisterKeyMappingsEvent event) {
             OPEN_PARTY_KEY = new KeyMapping(
-                    "Открыть меню отряда, логов и настроек",
+                    "Открыть меню отряда, крафтов и настроек",
                     InputConstants.Type.KEYSYM,
                     GLFW.GLFW_KEY_P,
                     "Combat Marker"
@@ -101,6 +103,23 @@ public class CombatMarkerMod {
     @Mod.EventBusSubscriber(modid = MODID, value = Dist.CLIENT)
     public static class ClientForgeEvents {
         private static boolean wasDead = false;
+        private static int exploreTick = 0;
+
+        // Очищаем могилы и кэш при выходе из мира/сервера, чтобы старые могилы с других миров не отображались
+        @SubscribeEvent
+        public static void onClientLogout(ClientPlayerNetworkEvent.LoggingOut event) {
+            WaypointManager.WAYPOINTS.removeIf(w -> w.isDeath || w.isServerGrave || w.isShared);
+            WaypointManager.ROUTE_IDS.clear();
+            WorldMapRenderer.clearCache();
+            CombatHudOverlay.clientTicksLeft = 0;
+        }
+
+        @SubscribeEvent
+        public static void onClientLogin(ClientPlayerNetworkEvent.LoggingIn event) {
+            WaypointManager.WAYPOINTS.removeIf(w -> w.isDeath || w.isServerGrave || w.isShared);
+            WaypointManager.ROUTE_IDS.clear();
+            WorldMapRenderer.clearCache();
+        }
 
         @SubscribeEvent
         public static void onKeyInput(InputEvent.Key event) {
@@ -127,9 +146,16 @@ public class CombatMarkerMod {
         public static void onClientTick(TickEvent.ClientTickEvent event) {
             if (event.phase != TickEvent.Phase.END) return;
             Minecraft mc = Minecraft.getInstance();
-            if (mc.player == null) {
+            if (mc.player == null || mc.level == null) {
                 wasDead = false;
                 return;
+            }
+
+            // Каждые 15 тиков открываем физическую карту в радиусе 100 блоков вокруг игрока
+            exploreTick++;
+            if (exploreTick >= 15) {
+                exploreTick = 0;
+                WorldMapRenderer.tickExploreAroundPlayer(mc.player, mc.level);
             }
 
             boolean isDead = !mc.player.isAlive() || mc.player.getHealth() <= 0f;

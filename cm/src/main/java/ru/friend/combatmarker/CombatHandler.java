@@ -7,6 +7,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.level.block.Block;
 import net.minecraftforge.event.TickEvent;
@@ -20,13 +21,14 @@ import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.network.PacketDistributor;
 import net.minecraftforge.registries.ForgeRegistries;
 
-import java.util.Map;
-import java.util.UUID;
+import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 
 public class CombatHandler {
     public static final int COMBAT_DURATION_TICKS = 300;
     private static final Map<UUID, Integer> TIMERS = new ConcurrentHashMap<>();
+    // Карта активных противников каждого игрока: playerUUID -> Set<enemyUUID>
+    private static final Map<UUID, Set<UUID>> COMBAT_OPPONENTS = new ConcurrentHashMap<>();
     private static final ResourceLocation GRAVESTONE_BLOCK_ID = new ResourceLocation("gravestone", "gravestone");
     private int partySyncCounter = 0;
 
@@ -76,28 +78,31 @@ public class CombatHandler {
                 event.setCanceled(true);
                 return;
             }
-            tagPlayer(victimPlayer, "PvP: " + attackerPlayer.getName().getString());
-            tagPlayer(attackerPlayer, "PvP: " + victimPlayer.getName().getString());
+            tagPlayer(victimPlayer, attackerPlayer.getUUID(), "PvP: " + attackerPlayer.getName().getString());
+            tagPlayer(attackerPlayer, victimPlayer.getUUID(), "PvP: " + victimPlayer.getName().getString());
             PartyManager.recordCombatDamage(attackerPlayer, victimPlayer.getName().getString(), event.getAmount(), true);
             PartyManager.recordCombatDamage(victimPlayer, attackerPlayer.getName().getString(), event.getAmount(), false);
             return;
         }
 
         if (attacker instanceof ServerPlayer attackerPlayer && victim instanceof Enemy) {
-            tagPlayer(attackerPlayer, "Моб: " + victim.getDisplayName().getString());
+            tagPlayer(attackerPlayer, victim.getUUID(), "Моб: " + victim.getDisplayName().getString());
             PartyManager.recordCombatDamage(attackerPlayer, victim.getDisplayName().getString(), event.getAmount(), true);
             return;
         }
 
         if (victim instanceof ServerPlayer victimPlayer && attacker instanceof Enemy) {
-            tagPlayer(victimPlayer, "Моб: " + attacker.getDisplayName().getString());
+            tagPlayer(victimPlayer, attacker.getUUID(), "Моб: " + attacker.getDisplayName().getString());
             PartyManager.recordCombatDamage(victimPlayer, attacker.getDisplayName().getString(), event.getAmount(), false);
         }
     }
 
-    private void tagPlayer(ServerPlayer player, String reason) {
+    private void tagPlayer(ServerPlayer player, UUID opponentId, String reason) {
         boolean wasOut = !TIMERS.containsKey(player.getUUID());
         TIMERS.put(player.getUUID(), COMBAT_DURATION_TICKS);
+        if (opponentId != null) {
+            COMBAT_OPPONENTS.computeIfAbsent(player.getUUID(), k -> ConcurrentHashMap.newKeySet()).add(opponentId);
+        }
         syncToClient(player, COMBAT_DURATION_TICKS);
         if (wasOut) {
             player.sendSystemMessage(Component.literal("⚔ Вы вступили в бой! Не выходите из игры 15 сек.")
@@ -116,6 +121,7 @@ public class CombatHandler {
         if (left != null) {
             if (left <= 1) {
                 TIMERS.remove(id);
+                COMBAT_OPPONENTS.remove(id);
                 syncToClient(player, 0);
                 player.sendSystemMessage(Component.literal("✔ Режим боя окончен. Выход безопасен.")
                         .withStyle(ChatFormatting.GREEN));
@@ -129,11 +135,38 @@ public class CombatHandler {
     }
 
     @SubscribeEvent(priority = EventPriority.LOWEST)
-    public void onPlayerDeath(LivingDeathEvent event) {
-        if (event.getEntity() instanceof ServerPlayer player && !player.level().isClientSide()) {
-            if (TIMERS.remove(player.getUUID()) != null) {
-                syncToClient(player, 0);
+    public void onAnyLivingDeath(LivingDeathEvent event) {
+        LivingEntity deadEntity = event.getEntity();
+        if (deadEntity.level().isClientSide()) return;
+        UUID deadId = deadEntity.getUUID();
+
+        // 1. Проверяем всех игроков, которые дрались с погибшим (игроком или мобом) — снимаем им КД боя!
+        if (deadEntity.getServer() != null) {
+            for (Map.Entry<UUID, Set<UUID>> entry : new ArrayList<>(COMBAT_OPPONENTS.entrySet())) {
+                Set<UUID> opps = entry.getValue();
+                if (opps != null && opps.remove(deadId)) {
+                    if (opps.isEmpty()) {
+                        UUID fighterId = entry.getKey();
+                        COMBAT_OPPONENTS.remove(fighterId);
+                        if (TIMERS.remove(fighterId) != null) {
+                            ServerPlayer fighter = deadEntity.getServer().getPlayerList().getPlayer(fighterId);
+                            if (fighter != null) {
+                                syncToClient(fighter, 0);
+                                fighter.sendSystemMessage(Component.literal("✔ Противник повержен! Режим боя снят.")
+                                        .withStyle(ChatFormatting.GREEN));
+                            }
+                        }
+                    }
+                }
             }
+        }
+
+        // 2. Если погиб сам игрок — сбрасываем его таймер и фиксируем могилу в текущем мире
+        if (deadEntity instanceof ServerPlayer player) {
+            TIMERS.remove(player.getUUID());
+            COMBAT_OPPONENTS.remove(player.getUUID());
+            syncToClient(player, 0);
+
             String killerName = event.getSource().getEntity() != null
                     ? event.getSource().getEntity().getDisplayName().getString()
                     : event.getSource().getMsgId();
@@ -192,6 +225,7 @@ public class CombatHandler {
     public void onPlayerLogout(PlayerEvent.PlayerLoggedOutEvent event) {
         if (event.getEntity() instanceof ServerPlayer player && !player.level().isClientSide()) {
             PartyManager.handleLogout(player);
+            COMBAT_OPPONENTS.remove(player.getUUID());
             Integer left = TIMERS.remove(player.getUUID());
             if (left != null && left > 0) {
                 PartyManager.addCombatLog("☠ " + player.getName().getString() + " ЛИВНУЛ В БОЮ и был казнён!");

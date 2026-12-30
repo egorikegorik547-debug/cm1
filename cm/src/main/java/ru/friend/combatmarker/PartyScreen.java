@@ -29,6 +29,7 @@ public class PartyScreen extends Screen {
     private int panelH = 310;
     private long openTime = 0;
     private EditBox waypointNameBox;
+    private EditBox noteInputBox;
     private final List<BgParticle> particles = new ArrayList<>();
 
     // Состояние тактической карты
@@ -142,24 +143,29 @@ public class PartyScreen extends Screen {
                 Component.literal("✕"), 0xEF476F, b -> this.onClose()));
 
         // 4 вкладки в шапке
-        int tabX = left + 106;
-        this.addRenderableWidget(new StyledButton(tabX, top + 8, 64, 20,
+        int tabX = left + 98;
+        this.addRenderableWidget(new StyledButton(tabX, top + 8, 56, 20,
                 Component.literal("⚔ ОТРЯД"), activeTab == 0 ? theme.primary : 0x334155, b -> {
             activeTab = 0;
             rebuildButtons();
         }));
-        this.addRenderableWidget(new StyledButton(tabX + 68, top + 8, 72, 20,
+        this.addRenderableWidget(new StyledButton(tabX + 58, top + 8, 58, 20,
                 Component.literal("🗺 КАРТА"), activeTab == 1 ? theme.positive : 0x334155, b -> {
             activeTab = 1;
             rebuildButtons();
         }));
-        this.addRenderableWidget(new StyledButton(tabX + 144, top + 8, 66, 20,
+        this.addRenderableWidget(new StyledButton(tabX + 118, top + 8, 62, 20,
+                Component.literal("📋 КРАФТЫ"), activeTab == 4 ? 0x00BBF9 : 0x334155, b -> {
+            activeTab = 4;
+            rebuildButtons();
+        }));
+        this.addRenderableWidget(new StyledButton(tabX + 182, top + 8, 54, 20,
                 Component.literal("📜 ЛОГИ"), activeTab == 2 ? 0xFFB703 : 0x334155, b -> {
             activeTab = 2;
             rebuildButtons();
         }));
-        this.addRenderableWidget(new StyledButton(tabX + 214, top + 8, 68, 20,
-                Component.literal("⚙ НАСТР."), activeTab == 3 ? theme.secondary : 0x334155, b -> {
+        this.addRenderableWidget(new StyledButton(tabX + 238, top + 8, 54, 20,
+                Component.literal("⚙ НАСТР"), activeTab == 3 ? theme.secondary : 0x334155, b -> {
             activeTab = 3;
             rebuildButtons();
         }));
@@ -170,6 +176,111 @@ public class PartyScreen extends Screen {
             buildMapTab(left, top, theme);
         } else if (activeTab == 3) {
             buildSettingsTab(left, top, theme);
+        } else if (activeTab == 4) {
+            buildCraftsAndNotesTab(left, top, theme);
+        }
+    }
+
+        private void buildCraftsAndNotesTab(int left, int top, ClientConfig.Theme theme) {
+        int col1X = left + 12;
+        int col2X = left + 224;
+        int y = top + 56;
+
+        // Левая колонка: управление закреплёнными рецептами из JEI
+        int ry = y;
+        for (RecipeAndNoteManager.PinnedRecipe rec : RecipeAndNoteManager.PINNED_RECIPES) {
+            if (ry + 58 > top + panelH - 12) break;
+            boolean isHud = rec.id.equals(RecipeAndNoteManager.hudPinnedRecipeId);
+            this.addRenderableWidget(new StyledButton(col1X + 110, ry + 6, 62, 18,
+                    Component.literal(isHud ? "📌 На HUD" : "На экран"), isHud ? theme.positive : theme.secondary, b -> {
+                RecipeAndNoteManager.toggleHudPin(rec.id);
+                rebuildButtons();
+            }));
+            this.addRenderableWidget(new StyledButton(col1X + 176, ry + 6, 20, 18,
+                    Component.literal("✕"), 0xEF476F, b -> {
+                RecipeAndNoteManager.removeRecipe(rec.id);
+                rebuildButtons();
+            }));
+            ry += 62;
+        }
+
+        // Правая колонка: заметки
+        noteInputBox = new EditBox(this.font, col2X, y, 134, 18, Component.literal("Заметка"));
+        noteInputBox.setMaxLength(48);
+        noteInputBox.setHint(Component.literal("Новая заметка..."));
+        this.addRenderableWidget(noteInputBox);
+
+        this.addRenderableWidget(new StyledButton(col2X + 138, y, 46, 18,
+                Component.literal("+ Идея"), theme.positive, b -> {
+            if (noteInputBox != null) {
+                RecipeAndNoteManager.addNote(noteInputBox.getValue());
+                rebuildButtons();
+            }
+        }));
+
+        int ny = y + 24;
+        for (int i = 0; i < RecipeAndNoteManager.NOTES.size(); i++) {
+            if (ny + 20 > top + panelH - 12) break;
+            final int idx = i;
+            this.addRenderableWidget(new StyledButton(col2X + 166, ny, 18, 16,
+                    Component.literal("✕"), 0xEF476F, b -> {
+                RecipeAndNoteManager.removeNote(idx);
+                rebuildButtons();
+            }));
+            ny += 20;
+        }
+    }
+
+    private void renderCraftsAndNotesContent(GuiGraphics g, Minecraft mc, int left, int top, ClientConfig.Theme theme) {
+        int col1X = left + 12;
+        int col2X = left + 224;
+        g.drawString(this.font, "ЗАКРЕПЛЁННЫЕ РЕЦЕПТЫ (Ctrl+K в JEI)", col1X, top + 42, (0xFF << 24) | theme.primary, true);
+        g.drawString(this.font, "МОИ ЗАМЕТКИ", col2X, top + 42, (0xFF << 24) | theme.secondary, true);
+
+        int ry = top + 56;
+        if (RecipeAndNoteManager.PINNED_RECIPES.isEmpty()) {
+            g.fill(col1X, ry, col1X + 200, ry + 36, 0x441A2236);
+            g.drawString(this.font, "Откройте JEI или инвентарь,", col1X + 6, ry + 7, 0xFF94A3B8, false);
+            g.drawString(this.font, "наведите на предмет и жмите Ctrl+K", col1X + 6, ry + 19, 0xFF4CC9F0, false);
+        } else {
+            for (RecipeAndNoteManager.PinnedRecipe rec : RecipeAndNoteManager.PINNED_RECIPES) {
+                if (ry + 58 > top + panelH - 12) break;
+                g.fill(col1X, ry, col1X + 200, ry + 56, 0x661A2236);
+
+                // Сетка 3x3 крафта
+                for (int slot = 0; slot < 9; slot++) {
+                    int gx = col1X + 4 + (slot % 3) * 17;
+                    int gy = ry + 3 + (slot / 3) * 17;
+                    g.fill(gx, gy, gx + 16, gy + 16, 0x880B0E16);
+                    net.minecraft.resources.ResourceLocation ingId = rec.grid9.get(slot);
+                    if (ingId != null) {
+                        net.minecraft.world.item.Item it = net.minecraftforge.registries.ForgeRegistries.ITEMS.getValue(ingId);
+                        if (it != null) g.renderItem(new net.minecraft.world.item.ItemStack(it), gx, gy);
+                    }
+                }
+
+                // Итоговый предмет
+                net.minecraft.world.item.Item outIt = net.minecraftforge.registries.ForgeRegistries.ITEMS.getValue(rec.resultItemId);
+                if (outIt != null) {
+                    net.minecraft.world.item.ItemStack outSt = new net.minecraft.world.item.ItemStack(outIt, rec.resultCount);
+                    g.renderItem(outSt, col1X + 64, ry + 7);
+                    String nm = outSt.getHoverName().getString();
+                    if (nm.length() > 14) nm = nm.substring(0, 14) + "..";
+                    g.drawString(this.font, nm, col1X + 62, ry + 32, 0xFFFFFFFF, true);
+                }
+                ry += 62;
+            }
+        }
+
+        // Отрисовка списка заметок справа
+        int ny = top + 80;
+        for (int i = 0; i < RecipeAndNoteManager.NOTES.size(); i++) {
+            if (ny + 20 > top + panelH - 12) break;
+            g.fill(col2X, ny, col2X + 164, ny + 16, 0x551A2236);
+            String txt = RecipeAndNoteManager.NOTES.get(i);
+            if (txt.length() > 24) txt = txt.substring(0, 24) + "..";
+            g.drawString(this.font, "• " + txt, col2X + 4, ny + 4, 0xFFF1FAEE, false);
+            ny += 20;
         }
     }
 
@@ -474,6 +585,8 @@ public class PartyScreen extends Screen {
             renderTacticalMapContent(g, mc, left, top, mouseX, mouseY, theme, now);
         } else if (activeTab == 2) {
             renderLogsAndStatsContent(g, left, top, theme);
+        } else if (activeTab == 4) {
+            renderCraftsAndNotesContent(g, mc, left, top, theme);
         }
 
         g.pose().pushPose();
@@ -731,3 +844,4 @@ public class PartyScreen extends Screen {
         return false;
     }
 }
+

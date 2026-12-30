@@ -43,8 +43,9 @@ public class PartyManager {
         public final String ownerName;
         public final double x, y, z;
         public final String dimension;
+        public final String worldUid;
 
-        public ServerGrave(String graveId, UUID ownerUuid, String ownerName, double x, double y, double z, String dimension) {
+        public ServerGrave(String graveId, UUID ownerUuid, String ownerName, double x, double y, double z, String dimension, String worldUid) {
             this.graveId = graveId;
             this.ownerUuid = ownerUuid;
             this.ownerName = ownerName;
@@ -52,6 +53,7 @@ public class PartyManager {
             this.y = y;
             this.z = z;
             this.dimension = dimension;
+            this.worldUid = worldUid;
         }
     }
 
@@ -130,7 +132,7 @@ public class PartyManager {
 
     public static void recordGrave(ServerPlayer deadPlayer, double x, double y, double z, String dimension) {
         String id = deadPlayer.getUUID().toString().substring(0, 8) + "_" + (System.currentTimeMillis() % 100000);
-        ACTIVE_GRAVES.add(new ServerGrave(id, deadPlayer.getUUID(), deadPlayer.getName().getString(), x, y, z, dimension));
+        String wUid = deadPlayer.getServer() != null ? deadPlayer.getServer().getWorldData().getLevelName() : "default"; ACTIVE_GRAVES.add(new ServerGrave(id, deadPlayer.getUUID(), deadPlayer.getName().getString(), x, y, z, dimension, wUid));
 
         MinecraftServer server = deadPlayer.getServer();
         if (server != null) {
@@ -343,7 +345,7 @@ public class PartyManager {
 
         List<SyncPartyPacket.GraveEntry> visibleGraves = new ArrayList<>();
         for (ServerGrave g : ACTIVE_GRAVES) {
-            boolean isOwn = g.ownerUuid.equals(player.getUUID());
+            String curWUid = server.getWorldData().getLevelName(); if (!curWUid.equals(g.worldUid)) continue; boolean isOwn = g.ownerUuid.equals(player.getUUID());
             boolean isMate = party != null && party.members.contains(g.ownerUuid);
             if (isOwn || isMate) {
                 visibleGraves.add(new SyncPartyPacket.GraveEntry(g.graveId, g.ownerName, g.x, g.y, g.z, g.dimension));
@@ -383,3 +385,4 @@ public class PartyManager {
                 }));
     }
 }
+
