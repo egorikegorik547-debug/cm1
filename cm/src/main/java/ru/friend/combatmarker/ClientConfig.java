@@ -1,16 +1,18 @@
 ﻿package ru.friend.combatmarker;
 
-import java.io.*;
-import java.nio.file.*;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.Properties;
 
 public class ClientConfig {
     public enum Theme {
-        CYBER_BLUE("Кибер-Синий", 0x3A86FF, 0x4CC9F0, 0x06D6A0),
-        CRIMSON("Багровый Адреналин", 0xE63946, 0xFF758F, 0xFFB703),
-        TOXIC_GREEN("Изумрудный Токсик", 0x06D6A0, 0x80ED99, 0x38B000),
-        ROYAL_GOLD("Золотой Империал", 0xFFB703, 0xFFD166, 0xFB8500),
-        NEON_PURPLE("Фиолетовый Неон", 0x9B5DE5, 0xF15BB5, 0x00BBF9);
+        CRIMSON("Багровый неон", 0xFF2A2A, 0xFF758F, 0x06D6A0),
+        CYBER("Кибер-бирюза", 0x00BBF9, 0x4CC9F0, 0x06D6A0),
+        GOLD("Имперское золото", 0xFFB703, 0xFFD166, 0x80ED99),
+        PHANTOM("Фантомный фиолет", 0x9B5DE5, 0xF15BB5, 0x00F5D4);
 
         public final String title;
         public final int primary;
@@ -32,26 +34,24 @@ public class ClientConfig {
     public static boolean showShake = true;
     public static boolean showWarningText = true;
     public static boolean showPartyHud = true;
+    public static boolean showRouteCompass = true;
+    public static boolean showMinimapHud = true;
+    public static boolean showNavTrail = true;
     public static boolean showCoords = true;
     public static boolean showDistance = true;
     public static boolean showArmorAndFood = true;
     public static boolean showTotems = true;
-    public static boolean showRouteCompass = true;
-        showMinimapHud = true;
-        showNavTrail = true;
-    public static boolean showMinimapHud = true;
-    public static boolean showNavTrail = true;
 
     public static int combatOffsetX = 0;
-    public static int combatOffsetY = 14;
+    public static int combatOffsetY = 26;
     public static int partyHudX = 8;
-    public static int partyHudY = 55;
+    public static int partyHudY = 18;
 
     private static final Path CONFIG_PATH = Paths.get("config", "combatmarker_client.properties");
 
     public static Theme getTheme() {
-        Theme[] vals = Theme.values();
-        return vals[Math.floorMod(themeIndex, vals.length)];
+        Theme[] values = Theme.values();
+        return values[Math.floorMod(themeIndex, values.length)];
     }
 
     public static void cycleTheme() {
@@ -66,17 +66,17 @@ public class ClientConfig {
         showShake = true;
         showWarningText = true;
         showPartyHud = true;
+        showRouteCompass = true;
+        showMinimapHud = true;
+        showNavTrail = true;
         showCoords = true;
         showDistance = true;
         showArmorAndFood = true;
         showTotems = true;
-        showRouteCompass = true;
-        showMinimapHud = true;
-        showNavTrail = true;
         combatOffsetX = 0;
-        combatOffsetY = 14;
+        combatOffsetY = 26;
         partyHudX = 8;
-        partyHudY = 55;
+        partyHudY = 18;
         save();
     }
 
@@ -94,17 +94,17 @@ public class ClientConfig {
             showShake = Boolean.parseBoolean(p.getProperty("showShake", "true"));
             showWarningText = Boolean.parseBoolean(p.getProperty("showWarningText", "true"));
             showPartyHud = Boolean.parseBoolean(p.getProperty("showPartyHud", "true"));
+            showRouteCompass = Boolean.parseBoolean(p.getProperty("showRouteCompass", "true"));
+            showMinimapHud = Boolean.parseBoolean(p.getProperty("showMinimapHud", "true"));
+            showNavTrail = Boolean.parseBoolean(p.getProperty("showNavTrail", "true"));
             showCoords = Boolean.parseBoolean(p.getProperty("showCoords", "true"));
             showDistance = Boolean.parseBoolean(p.getProperty("showDistance", "true"));
             showArmorAndFood = Boolean.parseBoolean(p.getProperty("showArmorAndFood", "true"));
             showTotems = Boolean.parseBoolean(p.getProperty("showTotems", "true"));
-            showRouteCompass = Boolean.parseBoolean(p.getProperty("showRouteCompass", "true"));
-            showMinimapHud = Boolean.parseBoolean(p.getProperty("showMinimapHud", "true"));
-            showNavTrail = Boolean.parseBoolean(p.getProperty("showNavTrail", "true"));
             combatOffsetX = Integer.parseInt(p.getProperty("combatOffsetX", "0"));
-            combatOffsetY = Integer.parseInt(p.getProperty("combatOffsetY", "14"));
+            combatOffsetY = Integer.parseInt(p.getProperty("combatOffsetY", "26"));
             partyHudX = Integer.parseInt(p.getProperty("partyHudX", "8"));
-            partyHudY = Integer.parseInt(p.getProperty("partyHudY", "55"));
+            partyHudY = Integer.parseInt(p.getProperty("partyHudY", "18"));
         } catch (Exception ignored) {}
     }
 
@@ -118,21 +118,20 @@ public class ClientConfig {
             p.setProperty("showShake", String.valueOf(showShake));
             p.setProperty("showWarningText", String.valueOf(showWarningText));
             p.setProperty("showPartyHud", String.valueOf(showPartyHud));
+            p.setProperty("showRouteCompass", String.valueOf(showRouteCompass));
+            p.setProperty("showMinimapHud", String.valueOf(showMinimapHud));
+            p.setProperty("showNavTrail", String.valueOf(showNavTrail));
             p.setProperty("showCoords", String.valueOf(showCoords));
             p.setProperty("showDistance", String.valueOf(showDistance));
             p.setProperty("showArmorAndFood", String.valueOf(showArmorAndFood));
             p.setProperty("showTotems", String.valueOf(showTotems));
-            p.setProperty("showRouteCompass", String.valueOf(showRouteCompass));
-            p.setProperty("showMinimapHud", String.valueOf(showMinimapHud));
-            p.setProperty("showNavTrail", String.valueOf(showNavTrail));
             p.setProperty("combatOffsetX", String.valueOf(combatOffsetX));
             p.setProperty("combatOffsetY", String.valueOf(combatOffsetY));
             p.setProperty("partyHudX", String.valueOf(partyHudX));
             p.setProperty("partyHudY", String.valueOf(partyHudY));
             try (OutputStream out = Files.newOutputStream(CONFIG_PATH)) {
-                p.store(out, "Combat Marker Client Settings");
+                p.store(out, "Combat Marker Client Configuration");
             }
         } catch (Exception ignored) {}
     }
 }
-
