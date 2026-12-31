@@ -34,7 +34,7 @@ public class GraveDetectorItem extends Item {
         if (level.isClientSide()) {
             List<BlockPos> foundGraves = scanAllGravesInRadius(level, player.blockPosition(), 150);
             if (foundGraves.isEmpty()) {
-                level.playSound(player, player.blockPosition(), SoundEvents.COMPASS_LOCK, SoundSource.PLAYERS, 0.7f, 0.6f);
+                level.playSound(player, player.blockPosition(), SoundEvents.LODESTONE_COMPASS_LOCK, SoundSource.PLAYERS, 0.7f, 0.6f);
                 player.displayClientMessage(
                         Component.literal("📡 Детектор: в радиусе 150 блоков могил не найдено.")
                                 .withStyle(ChatFormatting.GRAY),
@@ -141,3 +141,4 @@ public class GraveDetectorItem extends Item {
         tooltip.add(Component.literal("и нанести их на карту [N].").withStyle(ChatFormatting.GRAY));
     }
 }
+

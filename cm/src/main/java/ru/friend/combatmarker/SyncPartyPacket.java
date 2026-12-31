@@ -18,6 +18,7 @@ public class SyncPartyPacket {
             boolean isLeader,
             boolean inCombat,
             float health,
+            float maxHealth,
             int armor,
             int food,
             int totems,
@@ -123,6 +124,7 @@ public class SyncPartyPacket {
         buf.writeBoolean(e.isLeader);
         buf.writeBoolean(e.inCombat);
         buf.writeFloat(e.health);
+        buf.writeFloat(e.maxHealth);
         buf.writeInt(e.armor);
         buf.writeInt(e.food);
         buf.writeInt(e.totems);
@@ -175,7 +177,7 @@ public class SyncPartyPacket {
     private static PlayerEntry readPlayerEntry(FriendlyByteBuf buf) {
         return new PlayerEntry(
                 buf.readUUID(), buf.readUtf(), buf.readBoolean(), buf.readBoolean(),
-                buf.readFloat(), buf.readInt(), buf.readInt(), buf.readInt(),
+                buf.readFloat(), buf.readFloat(), buf.readInt(), buf.readInt(), buf.readInt(),
                 buf.readDouble(), buf.readDouble(), buf.readDouble(), buf.readUtf(),
                 buf.readFloat(), buf.readFloat(), buf.readInt()
         );
@@ -195,3 +197,4 @@ public class SyncPartyPacket {
         ctx.get().setPacketHandled(true);
     }
 }
+

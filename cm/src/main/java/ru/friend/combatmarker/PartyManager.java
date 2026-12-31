@@ -330,6 +330,7 @@ public class PartyManager {
                 isLeader,
                 CombatHandler.isInCombat(p.getUUID()),
                 p.getHealth(),
+                p.getMaxHealth(),
                 p.getArmorValue(),
                 p.getFoodData().getFoodLevel(),
                 countTotems(p),
@@ -418,3 +419,4 @@ public class PartyManager {
         );
     }
 }
+
