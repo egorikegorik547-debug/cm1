@@ -92,6 +92,7 @@ public class CombatHudOverlay implements IGuiOverlay {
         }
 
         renderPinnedRecipeHud(g, mc, screenWidth);
+        WorldMapRenderer.renderMinimapHud(g, mc);
 
         if (ClientConfig.showRouteCompass && clientTicksLeft <= 0) {
             renderRouteCompass(g, mc, screenWidth);
@@ -278,7 +279,7 @@ public class CombatHudOverlay implements IGuiOverlay {
 
         ClientConfig.Theme theme = ClientConfig.getTheme();
         int startX = ClientConfig.partyHudX;
-        int startY = ClientConfig.partyHudY;
+        int startY = (ClientConfig.showMinimapHud && ClientConfig.partyHudX < 118 && ClientConfig.partyHudY < 118) ? 118 : ClientConfig.partyHudY;
 
         g.drawString(mc.font, "⚔ ОТРЯД [P] • КАРТА [N]", startX, startY - 11, (0xEE << 24) | theme.secondary, true);
 
@@ -348,4 +349,5 @@ public class CombatHudOverlay implements IGuiOverlay {
         }
     }
 }
+
 

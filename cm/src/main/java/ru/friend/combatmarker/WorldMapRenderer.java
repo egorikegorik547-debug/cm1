@@ -32,6 +32,7 @@ public class WorldMapRenderer {
     private static boolean isSavingNow = false;
     private static boolean textureDirty = true;
 
+    // GPU-текстура большой карты (N)
     private static DynamicTexture mapTexture = null;
     private static ResourceLocation mapTextureLoc = null;
     private static int texW = 0;
@@ -41,12 +42,21 @@ public class WorldMapRenderer {
     private static double lastZoom = Double.NaN;
     private static int lastChunkCount = -1;
 
+    // Отдельная GPU-текстура для компактного Мини-Радара в углу экрана (104x104)
+    private static DynamicTexture miniTexture = null;
+    private static ResourceLocation miniTextureLoc = null;
+    private static final int MINI_SIZE = 104;
+    private static int lastMiniPx = Integer.MIN_VALUE;
+    private static int lastMiniPz = Integer.MIN_VALUE;
+    private static int lastMiniChunks = -1;
+
     private static final Path FOG_DIR = Paths.get("config", "combatmarker_map");
 
     public static void clearCache() {
         EXPLORED_CHUNKS.clear();
         lastLoadedDim = "";
         textureDirty = true;
+        lastMiniPx = Integer.MIN_VALUE;
     }
 
     private static String getStorageKey(String dim) {
@@ -94,6 +104,151 @@ public class WorldMapRenderer {
             lastSaveTimestamp = now;
             saveDimensionAsync(storageKey, new HashMap<>(dimMap));
         }
+    }
+
+    // Компактный стильный GPU Мини-Радар в левом верхнем углу экрана
+    public static void renderMinimapHud(GuiGraphics g, Minecraft mc) {
+        if (!ClientConfig.showMinimapHud || mc.player == null || mc.level == null) return;
+        if (mc.screen instanceof PartyScreen) return; // не перекрываем открытое меню
+
+        Player player = mc.player;
+        ClientLevel level = mc.level;
+        String dim = level.dimension().location().getPath();
+        String storageKey = getStorageKey(dim);
+        if (!storageKey.equals(lastLoadedDim)) {
+            loadDimension(storageKey);
+            lastLoadedDim = storageKey;
+        }
+        Map<Long, int[]> dimMap = EXPLORED_CHUNKS.getOrDefault(storageKey, Collections.emptyMap());
+
+        if (miniTexture == null) {
+            miniTexture = new DynamicTexture(MINI_SIZE, MINI_SIZE, false);
+            miniTextureLoc = mc.getTextureManager().register("combatmarker_minimap", miniTexture);
+        }
+
+        int px = (int) Math.floor(player.getX());
+        int pz = (int) Math.floor(player.getZ());
+
+        // Перестраиваем текстуру мини-радара только когда игрок сдвинулся на целый блок или открылся новый чанк
+        if (px != lastMiniPx || pz != lastMiniPz || dimMap.size() != lastMiniChunks) {
+            NativeImage img = miniTexture.getPixels();
+            if (img != null) {
+                int half = MINI_SIZE / 2;
+                final int fogAbgr = 0xFF0E0806;
+                for (int sy = 0; sy < MINI_SIZE; sy++) {
+                    int wz = pz + (sy - half);
+                    int cz = wz >> 4;
+                    int lz = wz & 15;
+                    long czPart = cz & 0xFFFFFFFFL;
+
+                    int cachedCx = Integer.MIN_VALUE;
+                    int[] cachedChunk = null;
+
+                    for (int sx = 0; sx < MINI_SIZE; sx++) {
+                        int wx = px + (sx - half);
+                        int cx = wx >> 4;
+                        if (cx != cachedCx) {
+                            cachedCx = cx;
+                            cachedChunk = dimMap.get((((long) cx) << 32) | czPart);
+                        }
+                        if (cachedChunk == null) {
+                            img.setPixelRGBA(sx, sy, fogAbgr);
+                        } else {
+                            int argb = cachedChunk[(lz << 4) | (wx & 15)];
+                            int r = (argb >> 16) & 0xFF;
+                            int gr = (argb >> 8) & 0xFF;
+                            int b = argb & 0xFF;
+                            img.setPixelRGBA(sx, sy, 0xFF000000 | (b << 16) | (gr << 8) | r);
+                        }
+                    }
+                }
+                miniTexture.upload();
+            }
+            lastMiniPx = px;
+            lastMiniPz = pz;
+            lastMiniChunks = dimMap.size();
+        }
+
+        ClientConfig.Theme theme = ClientConfig.getTheme();
+        int boxX = 8;
+        int boxY = 8;
+        int brd = (0xEE << 24) | theme.primary;
+        int corner = (0xFF << 24) | theme.secondary;
+
+        // Рамка и угловые тактические засечки мини-радара
+        g.fill(boxX - 1, boxY - 1, boxX + MINI_SIZE + 1, boxY + MINI_SIZE + 1, brd);
+        g.fill(boxX - 2, boxY - 2, boxX + 10, boxY, corner);
+        g.fill(boxX - 2, boxY - 2, boxX, boxY + 10, corner);
+        g.fill(boxX + MINI_SIZE - 10, boxY + MINI_SIZE, boxX + MINI_SIZE + 2, boxY + MINI_SIZE + 2, corner);
+        g.fill(boxX + MINI_SIZE, boxY + MINI_SIZE - 10, boxX + MINI_SIZE + 2, boxY + MINI_SIZE + 2, corner);
+
+        if (miniTextureLoc != null) {
+            g.blit(miniTextureLoc, boxX, boxY, 0, 0, MINI_SIZE, MINI_SIZE, MINI_SIZE, MINI_SIZE);
+        }
+
+        int cx = boxX + MINI_SIZE / 2;
+        int cy = boxY + MINI_SIZE / 2;
+
+        g.enableScissor(boxX, boxY, boxX + MINI_SIZE, boxY + MINI_SIZE);
+
+        // Мобы в радиусе 50 метров на мини-радаре
+        AABB scanBox = player.getBoundingBox().inflate(50.0);
+        List<Entity> entities = level.getEntities(player, scanBox, e -> e instanceof LivingEntity && !(e instanceof Player) && e.isAlive());
+        for (Entity ent : entities) {
+            double dx = ent.getX() - player.getX();
+            double dz = ent.getZ() - player.getZ();
+            if (dx * dx + dz * dz > 2500.0) continue;
+            int mx = cx + (int) dx;
+            int my = cy + (int) dz;
+            int dotCol = (ent instanceof NeutralMob n && !n.isAngry()) ? 0xFFFFD166 : ((ent instanceof Enemy || (ent instanceof NeutralMob n2 && n2.isAngry())) ? 0xFFFF2A2A : 0xFF06D6A0);
+            g.fill(mx - 1, my - 1, mx + 2, my + 2, dotCol);
+        }
+
+        // Метки и могилы в радиусе мини-радара
+        for (WaypointManager.Waypoint wp : WaypointManager.WAYPOINTS) {
+            if (!wp.dimension.equals(dim)) continue;
+            int wx = cx + (int) (wp.x - player.getX());
+            int wy = cy + (int) (wp.z - player.getZ());
+            if (wx >= boxX && wx <= boxX + MINI_SIZE && wy >= boxY && wy <= boxY + MINI_SIZE) {
+                g.fill(wx - 2, wy - 2, wx + 3, wy + 3, 0xFF000000);
+                g.fill(wx - 1, wy - 1, wx + 2, wy + 2, (0xFF << 24) | (wp.color & 0xFFFFFF));
+            }
+        }
+
+        // Активные 3D-пинги на мини-радаре
+        for (PingManager.TacticalPing ping : PingManager.ACTIVE_PINGS) {
+            if (!ping.dimension.equals(dim)) continue;
+            int pingX = cx + (int) (ping.x - player.getX());
+            int pingY = cy + (int) (ping.z - player.getZ());
+            if (pingX >= boxX && pingX <= boxX + MINI_SIZE && pingY >= boxY && pingY <= boxY + MINI_SIZE) {
+                g.fill(pingX - 2, pingY - 2, pingX + 3, pingY + 3, (0xFF << 24) | (ping.color & 0xFFFFFF));
+            }
+        }
+
+        // Союзники из отряда на мини-радаре
+        for (SyncPartyPacket.PlayerEntry m : PartyScreen.cachedData.members) {
+            if (!dim.equals(m.dimension()) || m.uuid().equals(player.getUUID())) continue;
+            int sx = cx + (int) (m.x() - player.getX());
+            int sy = cy + (int) (m.z() - player.getZ());
+            if (sx >= boxX && sx <= boxX + MINI_SIZE && sy >= boxY && sy <= boxY + MINI_SIZE) {
+                g.fill(sx - 2, sy - 2, sx + 3, sy + 3, 0xFF06D6A0);
+            }
+        }
+
+        // Стрелка направления взгляда игрока в центре мини-радара
+        double yawRad = Math.toRadians(player.getYRot() + 90.0);
+        int tipX = cx + (int) Math.round(Math.cos(yawRad) * 6.0);
+        int tipY = cy + (int) Math.round(Math.sin(yawRad) * 6.0);
+        g.fill(cx - 2, cy - 2, cx + 3, cy + 3, 0xFFFFFFFF);
+        g.fill(tipX - 1, tipY - 1, tipX + 2, tipY + 2, 0xFF4CC9F0);
+
+        g.disableScissor();
+
+        // Координаты и буква Севера под мини-радаром
+        g.fill(boxX, boxY + MINI_SIZE - 10, boxX + MINI_SIZE, boxY + MINI_SIZE, 0xAA090C14);
+        String coords = (int) player.getX() + ", " + (int) player.getY() + ", " + (int) player.getZ();
+        g.drawCenteredString(mc.font, coords, cx, boxY + MINI_SIZE - 9, 0xFFE2E8F0);
+        g.drawCenteredString(mc.font, "N", cx, boxY + 2, 0xFFFF595E);
     }
 
     private static void ensureTextureSize(Minecraft mc, int w, int h) {
@@ -223,6 +378,19 @@ public class WorldMapRenderer {
         int mobRadPx = (int) (50.0 * zoom);
         if (mobRadPx >= 8 && mobRadPx <= 1000) {
             drawCircleOutline(g, playerSx, playerSy, mobRadPx, 0x44FF595E);
+        }
+
+        // Активные 3D-пинги на большой карте
+        for (PingManager.TacticalPing ping : PingManager.ACTIVE_PINGS) {
+            if (!ping.dimension.equals(dim)) continue;
+            int px = mapCx + (int) ((ping.x - camX) * zoom);
+            int py = mapCy + (int) ((ping.z - camZ) * zoom);
+            if (px >= mapX && px <= mapX + mapW && py >= mapY && py <= mapY + mapH) {
+                int col = (0xFF << 24) | (ping.color & 0xFFFFFF);
+                g.fill(px - 4, py - 4, px + 5, py + 5, 0xFF000000);
+                g.fill(px - 3, py - 3, px + 4, py + 4, col);
+                g.drawCenteredString(mc.font, ping.label, px, py + 6, col);
+            }
         }
 
         AABB scanBox = player.getBoundingBox().inflate(50.0);

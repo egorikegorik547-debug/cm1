@@ -37,6 +37,10 @@ public class ClientConfig {
     public static boolean showArmorAndFood = true;
     public static boolean showTotems = true;
     public static boolean showRouteCompass = true;
+        showMinimapHud = true;
+        showNavTrail = true;
+    public static boolean showMinimapHud = true;
+    public static boolean showNavTrail = true;
 
     public static int combatOffsetX = 0;
     public static int combatOffsetY = 14;
@@ -67,6 +71,8 @@ public class ClientConfig {
         showArmorAndFood = true;
         showTotems = true;
         showRouteCompass = true;
+        showMinimapHud = true;
+        showNavTrail = true;
         combatOffsetX = 0;
         combatOffsetY = 14;
         partyHudX = 8;
@@ -93,6 +99,8 @@ public class ClientConfig {
             showArmorAndFood = Boolean.parseBoolean(p.getProperty("showArmorAndFood", "true"));
             showTotems = Boolean.parseBoolean(p.getProperty("showTotems", "true"));
             showRouteCompass = Boolean.parseBoolean(p.getProperty("showRouteCompass", "true"));
+            showMinimapHud = Boolean.parseBoolean(p.getProperty("showMinimapHud", "true"));
+            showNavTrail = Boolean.parseBoolean(p.getProperty("showNavTrail", "true"));
             combatOffsetX = Integer.parseInt(p.getProperty("combatOffsetX", "0"));
             combatOffsetY = Integer.parseInt(p.getProperty("combatOffsetY", "14"));
             partyHudX = Integer.parseInt(p.getProperty("partyHudX", "8"));
@@ -115,6 +123,8 @@ public class ClientConfig {
             p.setProperty("showArmorAndFood", String.valueOf(showArmorAndFood));
             p.setProperty("showTotems", String.valueOf(showTotems));
             p.setProperty("showRouteCompass", String.valueOf(showRouteCompass));
+            p.setProperty("showMinimapHud", String.valueOf(showMinimapHud));
+            p.setProperty("showNavTrail", String.valueOf(showNavTrail));
             p.setProperty("combatOffsetX", String.valueOf(combatOffsetX));
             p.setProperty("combatOffsetY", String.valueOf(combatOffsetY));
             p.setProperty("partyHudX", String.valueOf(partyHudX));
@@ -125,3 +135,4 @@ public class ClientConfig {
         } catch (Exception ignored) {}
     }
 }
+

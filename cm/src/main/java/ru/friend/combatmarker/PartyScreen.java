@@ -586,7 +586,11 @@ public class PartyScreen extends Screen {
         addAdjustRow(col1X, y, btnW, "Отряд X: " + ClientConfig.partyHudX, () -> ClientConfig.partyHudX = Math.max(0, ClientConfig.partyHudX - 5), () -> ClientConfig.partyHudX += 5);
         addAdjustRow(col2X, y, btnW, "Отряд Y: " + ClientConfig.partyHudY, () -> ClientConfig.partyHudY = Math.max(10, ClientConfig.partyHudY - 5), () -> ClientConfig.partyHudY += 5);
 
-        this.addRenderableWidget(new StyledButton(left + (panelW - 170) / 2, top + panelH - 28, 170, 20,
+        y += 22;
+        addToggleBtn(col1X, y, btnW, "GPU Мини-радар в углу", ClientConfig.showMinimapHud, () -> ClientConfig.showMinimapHud = !ClientConfig.showMinimapHud);
+        addToggleBtn(col2X, y, btnW, "След маршрута из частиц", ClientConfig.showNavTrail, () -> ClientConfig.showNavTrail = !ClientConfig.showNavTrail);
+
+        this.addRenderableWidget(new StyledButton(left + (panelW - 170) / 2, top + panelH - 26, 170, 18,
                 Component.literal("↺ Сбросить все настройки"), 0xEF476F, b -> {
             ClientConfig.resetDefaults();
             rebuildButtons();
@@ -1217,5 +1221,6 @@ public class PartyScreen extends Screen {
         return false;
     }
 }
+
 
 

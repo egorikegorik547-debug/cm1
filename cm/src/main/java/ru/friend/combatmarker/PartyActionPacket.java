@@ -10,7 +10,6 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.BedBlock;
 import net.minecraft.world.level.block.RespawnAnchorBlock;
@@ -19,9 +18,9 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.fml.DistExecutor;
 import net.minecraftforge.network.NetworkEvent;
+import net.minecraftforge.network.PacketDistributor;
 
 import java.util.Map;
-import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
@@ -30,7 +29,7 @@ public class PartyActionPacket {
     public enum Action {
         REQUEST_SYNC, INVITE, ACCEPT, DECLINE, LEAVE_OR_KICK, OPEN_UI,
         ADD_SHARED_WP, REMOVE_SHARED_WP, TOGGLE_SHARED_ROUTE, CLEAR_SHARED_ROUTE,
-        RESPAWN_AT_BED, REMOVE_GRAVE
+        RESPAWN_AT_BED, REMOVE_GRAVE, TACTICAL_PING
     }
 
     public record PendingBedRespawn(String name, String dim, int bx, int by, int bz) {}
@@ -82,6 +81,10 @@ public class PartyActionPacket {
         return new PartyActionPacket(Action.RESPAWN_AT_BED, new UUID(0, 0), spawnName, dim, bx, by, bz, 0);
     }
 
+    public static PartyActionPacket sendPing(String pingId, String label, double x, double y, double z, String dim, int color) {
+        return new PartyActionPacket(Action.TACTICAL_PING, new UUID(0, 0), pingId + "|" + label, dim, x, y, z, color);
+    }
+
     public static void encode(PartyActionPacket msg, FriendlyByteBuf buf) {
         buf.writeEnum(msg.action);
         buf.writeUUID(msg.targetUuid);
@@ -128,23 +131,46 @@ public class PartyActionPacket {
                     case TOGGLE_SHARED_ROUTE -> PartyManager.toggleSharedRoute(sender, msg.strA);
                     case CLEAR_SHARED_ROUTE -> PartyManager.clearSharedRoute(sender);
                     case RESPAWN_AT_BED -> {
-                        // Запоминаем выбранную кровать; телепортация сработает сразу после штатного респавна игрока!
                         PENDING_RESPAWNS.put(sender.getUUID(), new PendingBedRespawn(
                                 msg.strA, msg.strB, (int) Math.floor(msg.x), (int) Math.floor(msg.y), (int) Math.floor(msg.z)
                         ));
                     }
+                    case TACTICAL_PING -> {
+                        // Пересылаем 3D-пинг всем союзникам в отряде
+                        if (sender.getServer() != null) {
+                            String[] parts = msg.strA.split("\\|", 2);
+                            String pingId = parts[0];
+                            String label = parts.length > 1 ? parts[1] : "Пинг";
+                            PartyActionPacket broadcast = new PartyActionPacket(
+                                    Action.TACTICAL_PING, sender.getUUID(),
+                                    pingId + "|" + sender.getName().getString() + "|" + label,
+                                    msg.strB, msg.x, msg.y, msg.z, msg.color
+                            );
+                            for (ServerPlayer other : sender.getServer().getPlayerList().getPlayers()) {
+                                if (!other.getUUID().equals(sender.getUUID()) && PartyManager.areInSameParty(sender.getUUID(), other.getUUID())) {
+                                    CombatMarkerMod.CHANNEL.send(PacketDistributor.PLAYER.with(() -> other), broadcast);
+                                }
+                            }
+                        }
+                    }
                     default -> {}
                 }
-            } else if (msg.action == Action.OPEN_UI) {
+            } else {
                 DistExecutor.unsafeRunWhenOn(Dist.CLIENT, () -> () -> {
-                    Minecraft.getInstance().setScreen(new PartyScreen(0));
+                    if (msg.action == Action.OPEN_UI) {
+                        Minecraft.getInstance().setScreen(new PartyScreen(0));
+                    } else if (msg.action == Action.TACTICAL_PING) {
+                        String[] parts = msg.strA.split("\\|", 3);
+                        if (parts.length >= 3) {
+                            PingManager.addOrReplacePing(parts[0], parts[1], parts[2], msg.x, msg.y, msg.z, msg.strB, msg.color);
+                        }
+                    }
                 });
             }
         });
         ctx.get().setPacketHandled(true);
     }
 
-    // Вызывается в PlayerRespawnEvent, когда клиент и сервер уже полностью синхронизировали живого игрока
     public static void applyPendingBedTeleport(ServerPlayer player) {
         PendingBedRespawn pending = PENDING_RESPAWNS.remove(player.getUUID());
         if (pending == null || player.getServer() == null) return;
@@ -187,4 +213,3 @@ public class PartyActionPacket {
         return new Vec3(bedPos.getX() + 0.5, bedPos.getY() + 1.2, bedPos.getZ() + 0.5);
     }
 }
-

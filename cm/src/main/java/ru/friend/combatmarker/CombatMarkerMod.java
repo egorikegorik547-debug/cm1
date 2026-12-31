@@ -36,7 +36,7 @@ import org.lwjgl.glfw.GLFW;
 @Mod(CombatMarkerMod.MODID)
 public class CombatMarkerMod {
     public static final String MODID = "combatmarker";
-    private static final String PROTOCOL = "6";
+    private static final String PROTOCOL = "7";
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             new ResourceLocation(MODID, "main"),
             () -> PROTOCOL,
@@ -91,6 +91,7 @@ public class CombatMarkerMod {
         public static KeyMapping OPEN_PARTY_KEY;
         public static KeyMapping QUICK_WAYPOINT_KEY;
         public static KeyMapping OPEN_MAP_KEY;
+        public static KeyMapping TACTICAL_PING_KEY;
 
         @SubscribeEvent
         public static void registerOverlays(RegisterGuiOverlaysEvent event) {
@@ -117,9 +118,16 @@ public class CombatMarkerMod {
                     GLFW.GLFW_KEY_N,
                     "Combat Marker"
             );
+            TACTICAL_PING_KEY = new KeyMapping(
+                    "Тактический 3D-пинг по взгляду",
+                    InputConstants.Type.KEYSYM,
+                    GLFW.GLFW_KEY_V,
+                    "Combat Marker"
+            );
             event.register(OPEN_PARTY_KEY);
             event.register(QUICK_WAYPOINT_KEY);
             event.register(OPEN_MAP_KEY);
+            event.register(TACTICAL_PING_KEY);
         }
     }
 
@@ -169,6 +177,9 @@ public class CombatMarkerMod {
             if (ClientModEvents.OPEN_MAP_KEY != null && ClientModEvents.OPEN_MAP_KEY.consumeClick()) {
                 mc.setScreen(new PartyScreen(1));
             }
+            if (ClientModEvents.TACTICAL_PING_KEY != null && ClientModEvents.TACTICAL_PING_KEY.consumeClick()) {
+                PingManager.createPingFromLook();
+            }
             if (ClientModEvents.QUICK_WAYPOINT_KEY != null && ClientModEvents.QUICK_WAYPOINT_KEY.consumeClick()) {
                 WaypointManager.addHere("");
                 mc.player.displayClientMessage(
@@ -176,6 +187,15 @@ public class CombatMarkerMod {
                                 .withStyle(ChatFormatting.AQUA),
                         true
                 );
+            }
+        }
+
+                @SubscribeEvent
+        public static void onMouseInput(InputEvent.MouseButton.Pre event) {
+            Minecraft mc = Minecraft.getInstance();
+            if (mc.player == null || mc.screen != null) return;
+            if (event.getButton() == GLFW.GLFW_MOUSE_BUTTON_MIDDLE && event.getAction() == GLFW.GLFW_PRESS) {
+                PingManager.createPingFromLook();
             }
         }
 
@@ -210,3 +230,4 @@ public class CombatMarkerMod {
         }
     }
 }
+
