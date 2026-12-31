@@ -155,7 +155,7 @@ public class PartyScreen extends Screen {
                     Component.literal("✕"), 0xEF476F, b -> this.onClose()));
         }
 
-        int tabX = left + 86;
+        int tabX = left + 56;
         this.addRenderableWidget(new StyledButton(tabX, top + 8, 52, 20,
                 Component.literal("⚔ ПАТИ"), activeTab == 0 ? theme.primary : 0x334155, b -> {
             activeTab = 0;
@@ -375,43 +375,62 @@ public class PartyScreen extends Screen {
         if (showDiscordSetup) {
             int y = top + 76;
             discordTokenBox = new EditBox(this.font, padX, y, innerW - 76, 18, Component.literal("Bot Token"));
-            discordTokenBox.setMaxLength(120);
+            discordTokenBox.setMaxLength(150);
             discordTokenBox.setValue(DiscordBridge.botToken);
             discordTokenBox.setHint(Component.literal("Вставьте Bot Token из Discord Developer Portal..."));
+            discordTokenBox.setResponder(val -> {
+                DiscordBridge.botToken = val.trim();
+                DiscordBridge.save();
+            });
             this.addRenderableWidget(discordTokenBox);
 
             this.addRenderableWidget(new StyledButton(padX + innerW - 72, y, 72, 18,
                     Component.literal("📋 Вставить"), theme.secondary, b -> {
                 String clip = Minecraft.getInstance().keyboardHandler.getClipboard();
                 if (clip != null && !clip.isEmpty()) {
-                    discordTokenBox.setValue(clip.trim());
+                    DiscordBridge.botToken = clip.trim();
+                    DiscordBridge.save();
+                    discordTokenBox.setValue(DiscordBridge.botToken);
                 }
             }));
 
             y += 38;
             discordChannelBox = new EditBox(this.font, padX, y, innerW - 76, 18, Component.literal("Channel ID"));
-            discordChannelBox.setMaxLength(40);
+            discordChannelBox.setMaxLength(50);
             discordChannelBox.setValue(DiscordBridge.channelId);
             discordChannelBox.setHint(Component.literal("Вставьте ID текстового канала Discord..."));
+            discordChannelBox.setResponder(val -> {
+                DiscordBridge.channelId = val.trim();
+                DiscordBridge.save();
+            });
             this.addRenderableWidget(discordChannelBox);
 
             this.addRenderableWidget(new StyledButton(padX + innerW - 72, y, 72, 18,
                     Component.literal("📋 Вставить"), theme.secondary, b -> {
                 String clip = Minecraft.getInstance().keyboardHandler.getClipboard();
                 if (clip != null && !clip.isEmpty()) {
-                    discordChannelBox.setValue(clip.trim());
+                    DiscordBridge.channelId = clip.trim();
+                    DiscordBridge.save();
+                    discordChannelBox.setValue(DiscordBridge.channelId);
                 }
             }));
 
             y += 28;
             addToggleBtn(padX, y, innerW, "Дублировать сообщения из Discord в игровой чат", DiscordBridge.mirrorToGameChat,
-                    () -> DiscordBridge.mirrorToGameChat = !DiscordBridge.mirrorToGameChat);
+                    () -> {
+                        DiscordBridge.mirrorToGameChat = !DiscordBridge.mirrorToGameChat;
+                        DiscordBridge.save();
+                    });
 
             y += 26;
             this.addRenderableWidget(new StyledButton(left + (panelW - 190) / 2, y, 190, 22,
-                    Component.literal("✔ Сохранить и подключиться"), 0x06D6A0, b -> {
-                DiscordBridge.botToken = discordTokenBox.getValue().trim();
-                DiscordBridge.channelId = discordChannelBox.getValue().trim();
+                    Component.literal("✔ Подключиться к Discord"), 0x06D6A0, b -> {
+                if (discordTokenBox != null && !discordTokenBox.getValue().trim().isEmpty()) {
+                    DiscordBridge.botToken = discordTokenBox.getValue().trim();
+                }
+                if (discordChannelBox != null && !discordChannelBox.getValue().trim().isEmpty()) {
+                    DiscordBridge.channelId = discordChannelBox.getValue().trim();
+                }
                 DiscordBridge.save();
                 showDiscordSetup = false;
                 DiscordBridge.fetchMessagesAsync();
@@ -734,7 +753,7 @@ public class PartyScreen extends Screen {
 
         g.fill(left, top, left + panelW, top + 36, 0xFF151B29);
         g.fill(left, top + 35, left + panelW, top + 36, borderColor);
-        String headerTitle = SpawnPointManager.isChoosingRespawn ? "☠ ВЫБОР СПАВНА" : "⚔ COMBAT MARKER";
+        String headerTitle = SpawnPointManager.isChoosingRespawn ? "☠ ВЫБОР СПАВНА" : "⚔ CM";
         g.drawString(this.font, headerTitle, left + 8, top + 14, SpawnPointManager.isChoosingRespawn ? 0xFFFF758F : 0xFFFFFFFF, true);
 
         if (activeTab == 0) {
@@ -1144,3 +1163,4 @@ public class PartyScreen extends Screen {
         return false;
     }
 }
+
