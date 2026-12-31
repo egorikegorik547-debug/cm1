@@ -2,6 +2,8 @@
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.FriendlyByteBuf;
+import net.minecraftforge.api.distmarker.Dist;
+import net.minecraftforge.fml.DistExecutor;
 import net.minecraftforge.network.NetworkEvent;
 
 import java.util.ArrayList;
@@ -14,12 +16,11 @@ public class SyncPartyPacket {
             UUID uuid,
             String name,
             boolean isLeader,
+            boolean inCombat,
             float health,
-            float maxHealth,
             int armor,
             int food,
             int totems,
-            boolean inCombat,
             double x,
             double y,
             double z,
@@ -66,7 +67,7 @@ public class SyncPartyPacket {
                            List<String> sharedRoute, List<String> combatLogs) {
         this.inParty = inParty;
         this.isLeader = isLeader;
-        this.inviterName = inviterName;
+        this.inviterName = inviterName != null ? inviterName : "";
         this.members = members;
         this.availablePlayers = availablePlayers;
         this.graves = graves;
@@ -79,8 +80,12 @@ public class SyncPartyPacket {
         buf.writeBoolean(msg.inParty);
         buf.writeBoolean(msg.isLeader);
         buf.writeUtf(msg.inviterName);
-        writePlayerList(buf, msg.members);
-        writePlayerList(buf, msg.availablePlayers);
+
+        buf.writeInt(msg.members.size());
+        for (PlayerEntry e : msg.members) writePlayerEntry(buf, e);
+
+        buf.writeInt(msg.availablePlayers.size());
+        for (PlayerEntry e : msg.availablePlayers) writePlayerEntry(buf, e);
 
         buf.writeInt(msg.graves.size());
         for (GraveEntry g : msg.graves) {
@@ -109,107 +114,84 @@ public class SyncPartyPacket {
         for (String r : msg.sharedRoute) buf.writeUtf(r);
 
         buf.writeInt(msg.combatLogs.size());
-        for (String l : msg.combatLogs) buf.writeUtf(l);
+        for (String log : msg.combatLogs) buf.writeUtf(log);
     }
 
-    private static void writePlayerList(FriendlyByteBuf buf, List<PlayerEntry> list) {
-        buf.writeInt(list.size());
-        for (PlayerEntry e : list) {
-            buf.writeUUID(e.uuid);
-            buf.writeUtf(e.name);
-            buf.writeBoolean(e.isLeader);
-            buf.writeFloat(e.health);
-            buf.writeFloat(e.maxHealth);
-            buf.writeInt(e.armor);
-            buf.writeInt(e.food);
-            buf.writeInt(e.totems);
-            buf.writeBoolean(e.inCombat);
-            buf.writeDouble(e.x);
-            buf.writeDouble(e.y);
-            buf.writeDouble(e.z);
-            buf.writeUtf(e.dimension);
-            buf.writeFloat(e.damageDealt);
-            buf.writeFloat(e.damageTaken);
-            buf.writeInt(e.deaths);
-        }
+    private static void writePlayerEntry(FriendlyByteBuf buf, PlayerEntry e) {
+        buf.writeUUID(e.uuid);
+        buf.writeUtf(e.name);
+        buf.writeBoolean(e.isLeader);
+        buf.writeBoolean(e.inCombat);
+        buf.writeFloat(e.health);
+        buf.writeInt(e.armor);
+        buf.writeInt(e.food);
+        buf.writeInt(e.totems);
+        buf.writeDouble(e.x);
+        buf.writeDouble(e.y);
+        buf.writeDouble(e.z);
+        buf.writeUtf(e.dimension);
+        buf.writeFloat(e.damageDealt);
+        buf.writeFloat(e.damageTaken);
+        buf.writeInt(e.deaths);
     }
 
     public static SyncPartyPacket decode(FriendlyByteBuf buf) {
         boolean inParty = buf.readBoolean();
         boolean isLeader = buf.readBoolean();
-        String inviterName = buf.readUtf();
-        List<PlayerEntry> members = readPlayerList(buf);
-        List<PlayerEntry> avail = readPlayerList(buf);
+        String inviter = buf.readUtf();
 
-        int gSize = buf.readInt();
-        List<GraveEntry> graves = new ArrayList<>();
-        for (int i = 0; i < gSize; i++) {
+        int mCount = buf.readInt();
+        List<PlayerEntry> members = new ArrayList<>(mCount);
+        for (int i = 0; i < mCount; i++) members.add(readPlayerEntry(buf));
+
+        int aCount = buf.readInt();
+        List<PlayerEntry> avail = new ArrayList<>(aCount);
+        for (int i = 0; i < aCount; i++) avail.add(readPlayerEntry(buf));
+
+        int gCount = buf.readInt();
+        List<GraveEntry> graves = new ArrayList<>(gCount);
+        for (int i = 0; i < gCount; i++) {
             graves.add(new GraveEntry(buf.readUtf(), buf.readUtf(), buf.readDouble(), buf.readDouble(), buf.readDouble(), buf.readUtf()));
         }
 
-        int wSize = buf.readInt();
-        List<SharedWaypointEntry> wps = new ArrayList<>();
-        for (int i = 0; i < wSize; i++) {
-            wps.add(new SharedWaypointEntry(buf.readUtf(), buf.readUtf(), buf.readUtf(), buf.readDouble(), buf.readDouble(), buf.readDouble(), buf.readUtf(), buf.readInt(), buf.readUtf()));
+        int wCount = buf.readInt();
+        List<SharedWaypointEntry> wps = new ArrayList<>(wCount);
+        for (int i = 0; i < wCount; i++) {
+            wps.add(new SharedWaypointEntry(buf.readUtf(), buf.readUtf(), buf.readUtf(),
+                    buf.readDouble(), buf.readDouble(), buf.readDouble(), buf.readUtf(), buf.readInt(), buf.readUtf()));
         }
 
-        int rSize = buf.readInt();
-        List<String> route = new ArrayList<>();
-        for (int i = 0; i < rSize; i++) route.add(buf.readUtf());
+        int rCount = buf.readInt();
+        List<String> route = new ArrayList<>(rCount);
+        for (int i = 0; i < rCount; i++) route.add(buf.readUtf());
 
-        int lSize = buf.readInt();
-        List<String> logs = new ArrayList<>();
-        for (int i = 0; i < lSize; i++) logs.add(buf.readUtf());
+        int lCount = buf.readInt();
+        List<String> logs = new ArrayList<>(lCount);
+        for (int i = 0; i < lCount; i++) logs.add(buf.readUtf());
 
-        return new SyncPartyPacket(inParty, isLeader, inviterName, members, avail, graves, wps, route, logs);
+        return new SyncPartyPacket(inParty, isLeader, inviter, members, avail, graves, wps, route, logs);
     }
 
-    private static List<PlayerEntry> readPlayerList(FriendlyByteBuf buf) {
-        int size = buf.readInt();
-        List<PlayerEntry> list = new ArrayList<>();
-        for (int i = 0; i < size; i++) {
-            list.add(new PlayerEntry(
-                    buf.readUUID(),
-                    buf.readUtf(),
-                    buf.readBoolean(),
-                    buf.readFloat(),
-                    buf.readFloat(),
-                    buf.readInt(),
-                    buf.readInt(),
-                    buf.readInt(),
-                    buf.readBoolean(),
-                    buf.readDouble(),
-                    buf.readDouble(),
-                    buf.readDouble(),
-                    buf.readUtf(),
-                    buf.readFloat(),
-                    buf.readFloat(),
-                    buf.readInt()
-            ));
-        }
-        return list;
+    private static PlayerEntry readPlayerEntry(FriendlyByteBuf buf) {
+        return new PlayerEntry(
+                buf.readUUID(), buf.readUtf(), buf.readBoolean(), buf.readBoolean(),
+                buf.readFloat(), buf.readInt(), buf.readInt(), buf.readInt(),
+                buf.readDouble(), buf.readDouble(), buf.readDouble(), buf.readUtf(),
+                buf.readFloat(), buf.readFloat(), buf.readInt()
+        );
     }
 
     public static void handle(SyncPartyPacket msg, Supplier<NetworkEvent.Context> ctx) {
         ctx.get().enqueueWork(() -> {
-            boolean structureChanged = PartyScreen.cachedData.inParty != msg.inParty
-                    || PartyScreen.cachedData.isLeader != msg.isLeader
-                    || !PartyScreen.cachedData.inviterName.equals(msg.inviterName)
-                    || PartyScreen.cachedData.members.size() != msg.members.size()
-                    || PartyScreen.cachedData.availablePlayers.size() != msg.availablePlayers.size()
-                    || PartyScreen.cachedData.graves.size() != msg.graves.size()
-                    || PartyScreen.cachedData.sharedWaypoints.size() != msg.sharedWaypoints.size()
-                    || !PartyScreen.cachedData.sharedRoute.equals(msg.sharedRoute);
-
-            PartyScreen.cachedData = msg;
-            String selfName = Minecraft.getInstance().player != null ? Minecraft.getInstance().player.getName().getString() : "";
-            WaypointManager.syncFromServer(msg.graves, msg.sharedWaypoints, msg.sharedRoute, selfName);
-
-            if (structureChanged) {
+            DistExecutor.unsafeRunWhenOn(Dist.CLIENT, () -> () -> {
+                PartyScreen.cachedData = msg;
                 PartyScreen.needsRebuild = true;
-            }
+                String selfName = Minecraft.getInstance().player != null
+                        ? Minecraft.getInstance().player.getName().getString()
+                        : "";
+                WaypointManager.syncFromServer(msg.graves, msg.sharedWaypoints, msg.sharedRoute, selfName);
+            });
         });
         ctx.get().setPacketHandled(true);
     }
 }
-
