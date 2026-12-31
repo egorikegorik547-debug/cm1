@@ -159,10 +159,7 @@ public class PartyActionPacket {
         boolean validBed = st.getBlock() instanceof BedBlock || st.getBlock() instanceof RespawnAnchorBlock;
 
         if (validBed) {
-            // Ищем безопасную точку стояния рядом с кроватью, чтобы игрок никогда не застревал в блоках!
-            Optional<Vec3> safeStand = BedBlock.findStandUpPosition(EntityType.PLAYER, targetLevel, bedPos, st.getOptionalValue(BedBlock.FACING).orElse(net.minecraft.core.Direction.NORTH), player.getYRot());
-            Vec3 dest = safeStand.orElseGet(() -> findSafeAirAbove(targetLevel, bedPos));
-
+            Vec3 dest = findSafeBedSpot(targetLevel, bedPos);
             player.teleportTo(targetLevel, dest.x, dest.y, dest.z, player.getYRot(), player.getXRot());
             player.fallDistance = 0f;
             player.sendSystemMessage(Component.literal("🛏 Вы возродились на точке [" + pending.name + "]!")
@@ -174,14 +171,20 @@ public class PartyActionPacket {
         PartyManager.syncAllPlayers(player.getServer());
     }
 
-    private static Vec3 findSafeAirAbove(ServerLevel level, BlockPos bedPos) {
-        for (int dy = 1; dy <= 3; dy++) {
-            BlockPos p1 = bedPos.above(dy);
-            BlockPos p2 = p1.above();
-            if (!level.getBlockState(p1).blocksMotion() && !level.getBlockState(p2).blocksMotion()) {
-                return new Vec3(bedPos.getX() + 0.5, p1.getY(), bedPos.getZ() + 0.5);
+    private static Vec3 findSafeBedSpot(ServerLevel level, BlockPos bedPos) {
+        int[][] offsets = {
+            {0, 1, 0}, {1, 0, 0}, {-1, 0, 0}, {0, 0, 1}, {0, 0, -1},
+            {1, 0, 1}, {-1, 0, 1}, {1, 0, -1}, {-1, 0, -1},
+            {1, 1, 0}, {-1, 1, 0}, {0, 1, 1}, {0, 1, -1}, {0, 2, 0}
+        };
+        for (int[] off : offsets) {
+            BlockPos feet = bedPos.offset(off[0], off[1], off[2]);
+            BlockPos head = feet.above();
+            if (!level.getBlockState(feet).blocksMotion() && !level.getBlockState(head).blocksMotion()) {
+                return new Vec3(feet.getX() + 0.5, feet.getY() + 0.1, feet.getZ() + 0.5);
             }
         }
-        return new Vec3(bedPos.getX() + 0.5, bedPos.getY() + 1.1, bedPos.getZ() + 0.5);
+        return new Vec3(bedPos.getX() + 0.5, bedPos.getY() + 1.2, bedPos.getZ() + 0.5);
     }
 }
+
