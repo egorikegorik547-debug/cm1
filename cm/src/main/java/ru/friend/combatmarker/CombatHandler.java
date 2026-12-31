@@ -47,6 +47,13 @@ public class CombatHandler {
         }
     }
 
+        @SubscribeEvent
+    public void onPlayerRespawn(PlayerEvent.PlayerRespawnEvent event) {
+        if (event.getEntity() instanceof ServerPlayer player && !player.level().isClientSide()) {
+            PartyActionPacket.applyPendingBedTeleport(player);
+        }
+    }
+
     @SubscribeEvent
     public void onPlayerLogin(PlayerEvent.PlayerLoggedInEvent event) {
         if (event.getEntity() instanceof ServerPlayer player && !player.level().isClientSide()) {
@@ -246,3 +253,4 @@ public class CombatHandler {
         CombatMarkerMod.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), new SyncCombatPacket(ticks));
     }
 }
+

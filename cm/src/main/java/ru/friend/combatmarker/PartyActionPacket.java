@@ -10,15 +10,20 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.BedBlock;
 import net.minecraft.world.level.block.RespawnAnchorBlock;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.fml.DistExecutor;
 import net.minecraftforge.network.NetworkEvent;
 
+import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 
 public class PartyActionPacket {
@@ -27,6 +32,9 @@ public class PartyActionPacket {
         ADD_SHARED_WP, REMOVE_SHARED_WP, TOGGLE_SHARED_ROUTE, CLEAR_SHARED_ROUTE,
         RESPAWN_AT_BED, REMOVE_GRAVE
     }
+
+    public record PendingBedRespawn(String name, String dim, int bx, int by, int bz) {}
+    public static final Map<UUID, PendingBedRespawn> PENDING_RESPAWNS = new ConcurrentHashMap<>();
 
     private final Action action;
     private final UUID targetUuid;
@@ -119,7 +127,12 @@ public class PartyActionPacket {
                     case REMOVE_GRAVE -> PartyManager.removeGraveById(sender, msg.strA);
                     case TOGGLE_SHARED_ROUTE -> PartyManager.toggleSharedRoute(sender, msg.strA);
                     case CLEAR_SHARED_ROUTE -> PartyManager.clearSharedRoute(sender);
-                    case RESPAWN_AT_BED -> handleRespawnAtBed(sender, msg);
+                    case RESPAWN_AT_BED -> {
+                        // Запоминаем выбранную кровать; телепортация сработает сразу после штатного респавна игрока!
+                        PENDING_RESPAWNS.put(sender.getUUID(), new PendingBedRespawn(
+                                msg.strA, msg.strB, (int) Math.floor(msg.x), (int) Math.floor(msg.y), (int) Math.floor(msg.z)
+                        ));
+                    }
                     default -> {}
                 }
             } else if (msg.action == Action.OPEN_UI) {
@@ -131,26 +144,44 @@ public class PartyActionPacket {
         ctx.get().setPacketHandled(true);
     }
 
-    private static void handleRespawnAtBed(ServerPlayer sender, PartyActionPacket msg) {
-        if (sender.getServer() == null) return;
-        ResourceLocation dimLoc = new ResourceLocation(msg.strB.contains(":") ? msg.strB : "minecraft:" + msg.strB);
-        ResourceKey<Level> targetKey = ResourceKey.create(Registries.DIMENSION, dimLoc);
-        ServerLevel targetLevel = sender.getServer().getLevel(targetKey);
-        if (targetLevel == null) targetLevel = sender.serverLevel();
+    // Вызывается в PlayerRespawnEvent, когда клиент и сервер уже полностью синхронизировали живого игрока
+    public static void applyPendingBedTeleport(ServerPlayer player) {
+        PendingBedRespawn pending = PENDING_RESPAWNS.remove(player.getUUID());
+        if (pending == null || player.getServer() == null) return;
 
-        BlockPos bedPos = new BlockPos((int) msg.x, (int) msg.y, (int) msg.z);
+        ResourceLocation dimLoc = new ResourceLocation(pending.dim.contains(":") ? pending.dim : "minecraft:" + pending.dim);
+        ResourceKey<Level> targetKey = ResourceKey.create(Registries.DIMENSION, dimLoc);
+        ServerLevel targetLevel = player.getServer().getLevel(targetKey);
+        if (targetLevel == null) targetLevel = player.serverLevel();
+
+        BlockPos bedPos = new BlockPos(pending.bx, pending.by, pending.bz);
         BlockState st = targetLevel.getBlockState(bedPos);
         boolean validBed = st.getBlock() instanceof BedBlock || st.getBlock() instanceof RespawnAnchorBlock;
 
-        ServerPlayer fresh = sender.getServer().getPlayerList().respawn(sender, false);
         if (validBed) {
-            fresh.teleportTo(targetLevel, bedPos.getX() + 0.5, bedPos.getY() + 0.65, bedPos.getZ() + 0.5, fresh.getYRot(), fresh.getXRot());
-            fresh.sendSystemMessage(Component.literal("🛏 Вы возродились на точке [" + msg.strA + "]!")
+            // Ищем безопасную точку стояния рядом с кроватью, чтобы игрок никогда не застревал в блоках!
+            Optional<Vec3> safeStand = BedBlock.findStandUpPosition(EntityType.PLAYER, targetLevel, bedPos, st.getOptionalValue(BedBlock.FACING).orElse(net.minecraft.core.Direction.NORTH), player.getYRot());
+            Vec3 dest = safeStand.orElseGet(() -> findSafeAirAbove(targetLevel, bedPos));
+
+            player.teleportTo(targetLevel, dest.x, dest.y, dest.z, player.getYRot(), player.getXRot());
+            player.fallDistance = 0f;
+            player.sendSystemMessage(Component.literal("🛏 Вы возродились на точке [" + pending.name + "]!")
                     .withStyle(ChatFormatting.GREEN));
         } else {
-            fresh.sendSystemMessage(Component.literal("⚠ Кровать [" + msg.strA + "] была разрушена! Вы возродились на базовом спавне.")
+            player.sendSystemMessage(Component.literal("⚠ Кровать [" + pending.name + "] была разрушена! Вы возродились на базовом спавне.")
                     .withStyle(ChatFormatting.YELLOW));
         }
-        PartyManager.syncAllPlayers(sender.getServer());
+        PartyManager.syncAllPlayers(player.getServer());
+    }
+
+    private static Vec3 findSafeAirAbove(ServerLevel level, BlockPos bedPos) {
+        for (int dy = 1; dy <= 3; dy++) {
+            BlockPos p1 = bedPos.above(dy);
+            BlockPos p2 = p1.above();
+            if (!level.getBlockState(p1).blocksMotion() && !level.getBlockState(p2).blocksMotion()) {
+                return new Vec3(bedPos.getX() + 0.5, p1.getY(), bedPos.getZ() + 0.5);
+            }
+        }
+        return new Vec3(bedPos.getX() + 0.5, bedPos.getY() + 1.1, bedPos.getZ() + 0.5);
     }
 }

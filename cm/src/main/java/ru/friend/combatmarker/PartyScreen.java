@@ -378,9 +378,13 @@ public class PartyScreen extends Screen {
     }
 
     private void triggerRespawnAt(SpawnPointManager.SpawnPoint sp) {
-        CombatMarkerMod.CHANNEL.sendToServer(PartyActionPacket.respawnAtBed(sp.name, sp.dimension, sp.bx, sp.by, sp.bz));
-        SpawnPointManager.isChoosingRespawn = false;
-        this.onClose();
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player != null) {
+            CombatMarkerMod.CHANNEL.sendToServer(PartyActionPacket.respawnAtBed(sp.name, sp.dimension, sp.bx, sp.by, sp.bz));
+            SpawnPointManager.isChoosingRespawn = false;
+            mc.player.respawn();
+            this.onClose();
+        }
     }
 
     private void buildDiscordTab(int left, int top, ClientConfig.Theme theme) {
@@ -644,7 +648,7 @@ public class PartyScreen extends Screen {
                         if (!sp.dimension.equals(myDim)) continue;
                         int sx = mapCx + (int) ((sp.bx - mapCamX) * mapZoom);
                         int sy = mapCy + (int) ((sp.bz - mapCamZ) * mapZoom);
-                        if (Math.abs(mouseX - sx) <= 10 && Math.abs(mouseY - sy) <= 10) {
+                        if (Math.abs(mouseX - sx) <= 16 && Math.abs(mouseY - sy) <= 16) {
                             triggerRespawnAt(sp);
                             return true;
                         }
@@ -746,7 +750,7 @@ public class PartyScreen extends Screen {
     @Override
     public void tick() {
         super.tick();
-        if (needsRebuild && !isAnyTextBoxFocused()) {
+        if (needsRebuild && !isAnyTextBoxFocused() && !SpawnPointManager.isChoosingRespawn) {
             needsRebuild = false;
             rebuildButtons();
         }
@@ -1213,4 +1217,5 @@ public class PartyScreen extends Screen {
         return false;
     }
 }
+
 
