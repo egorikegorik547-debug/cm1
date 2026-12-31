@@ -8,6 +8,8 @@ import net.minecraft.client.gui.screens.DeathScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.item.CreativeModeTabs;
+import net.minecraft.world.item.Item;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.ClientPlayerNetworkEvent;
 import net.minecraftforge.client.event.InputEvent;
@@ -15,6 +17,7 @@ import net.minecraftforge.client.event.RegisterGuiOverlaysEvent;
 import net.minecraftforge.client.event.RegisterKeyMappingsEvent;
 import net.minecraftforge.client.event.ScreenEvent;
 import net.minecraftforge.common.MinecraftForge;
+import net.minecraftforge.event.BuildCreativeModeTabContentsEvent;
 import net.minecraftforge.event.RegisterCommandsEvent;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.IEventBus;
@@ -25,12 +28,15 @@ import net.minecraftforge.fml.event.lifecycle.FMLCommonSetupEvent;
 import net.minecraftforge.fml.javafmlmod.FMLJavaModLoadingContext;
 import net.minecraftforge.network.NetworkRegistry;
 import net.minecraftforge.network.simple.SimpleChannel;
+import net.minecraftforge.registries.DeferredRegister;
+import net.minecraftforge.registries.ForgeRegistries;
+import net.minecraftforge.registries.RegistryObject;
 import org.lwjgl.glfw.GLFW;
 
 @Mod(CombatMarkerMod.MODID)
 public class CombatMarkerMod {
     public static final String MODID = "combatmarker";
-    private static final String PROTOCOL = "5";
+    private static final String PROTOCOL = "6";
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             new ResourceLocation(MODID, "main"),
             () -> PROTOCOL,
@@ -38,12 +44,24 @@ public class CombatMarkerMod {
             PROTOCOL::equals
     );
 
+    public static final DeferredRegister<Item> ITEMS = DeferredRegister.create(ForgeRegistries.ITEMS, MODID);
+    public static final RegistryObject<Item> GRAVE_DETECTOR = ITEMS.register("grave_detector",
+            () -> new GraveDetectorItem(new Item.Properties().stacksTo(1)));
+
     public CombatMarkerMod() {
         IEventBus modEventBus = FMLJavaModLoadingContext.get().getModEventBus();
+        ITEMS.register(modEventBus);
         modEventBus.addListener(this::commonSetup);
         modEventBus.addListener(this::clientSetup);
+        modEventBus.addListener(this::addCreative);
         MinecraftForge.EVENT_BUS.register(new CombatHandler());
         MinecraftForge.EVENT_BUS.addListener(this::onRegisterCommands);
+    }
+
+    private void addCreative(BuildCreativeModeTabContentsEvent event) {
+        if (event.getTabKey() == CreativeModeTabs.TOOLS_AND_UTILITIES) {
+            event.accept(GRAVE_DETECTOR);
+        }
     }
 
     private void commonSetup(final FMLCommonSetupEvent event) {
@@ -110,7 +128,6 @@ public class CombatMarkerMod {
         private static boolean wasDead = false;
         private static int exploreTick = 0;
 
-        // Когда открывается экран смерти — перехватываем его и открываем карту выбора точки спавна!
         @SubscribeEvent
         public static void onScreenOpen(ScreenEvent.Opening event) {
             if (event.getScreen() instanceof DeathScreen) {
@@ -141,7 +158,6 @@ public class CombatMarkerMod {
             Minecraft mc = Minecraft.getInstance();
             if (mc.player == null || mc.screen != null) return;
 
-            // Связка Ctrl + B рядом с кроватью устанавливает точку спавна
             if (event.getKey() == GLFW.GLFW_KEY_B && event.getAction() == GLFW.GLFW_PRESS && Screen.hasControlDown()) {
                 SpawnPointManager.tryBindNearBed("");
                 return;

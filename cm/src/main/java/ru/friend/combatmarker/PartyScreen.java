@@ -31,8 +31,8 @@ public class PartyScreen extends Screen {
     public static boolean needsRebuild = false;
 
     private int activeTab;
-    private int panelW = 440;
-    private int panelH = 316;
+    private int panelW = 468;
+    private int panelH = 320;
     private long openTime = 0;
 
     private EditBox waypointNameBox;
@@ -86,9 +86,9 @@ public class PartyScreen extends Screen {
             int gr = (accentColor >> 8) & 0xFF;
             int b = accentColor & 0xFF;
 
-            int bgAlpha = (int) (60 + hoverAnim * 150);
+            int bgAlpha = (int) (65 + hoverAnim * 155);
             int bgColor = (bgAlpha << 24) | (r << 16) | (gr << 8) | b;
-            int borderAlpha = (int) (150 + hoverAnim * 105);
+            int borderAlpha = (int) (160 + hoverAnim * 95);
             int borderColor = (borderAlpha << 24) | (r << 16) | (gr << 8) | b;
 
             g.fill(getX(), getY(), getX() + width, getY() + height, bgColor);
@@ -134,11 +134,11 @@ public class PartyScreen extends Screen {
 
     private void updatePanelSize() {
         if (activeTab == 1) {
-            panelW = Math.min(this.width - 16, 600);
-            panelH = Math.min(this.height - 16, 360);
+            panelW = Math.min(this.width - 14, 620);
+            panelH = Math.min(this.height - 14, 366);
         } else {
-            panelW = 456;
-            panelH = 316;
+            panelW = 468;
+            panelH = 320;
         }
     }
 
@@ -155,7 +155,7 @@ public class PartyScreen extends Screen {
                     Component.literal("✕"), 0xEF476F, b -> this.onClose()));
         }
 
-        int tabX = left + 56;
+        int tabX = left + 54;
         this.addRenderableWidget(new StyledButton(tabX, top + 8, 52, 20,
                 Component.literal("⚔ ПАТИ"), activeTab == 0 ? theme.primary : 0x334155, b -> {
             activeTab = 0;
@@ -249,30 +249,38 @@ public class PartyScreen extends Screen {
 
     private void buildMapTab(int left, int top, ClientConfig.Theme theme) {
         int y = top + 41;
-        int sideW = 192;
+        int sideW = 196;
         int listX = left + panelW - sideW - 10;
 
-        waypointNameBox = new EditBox(this.font, left + 10, y, 118, 18, Component.literal("Название"));
+        // Поле имени метки + кнопка выбора типа метки (Еда / Опасность / Безопасно / Лут / Дом / Метка)
+        waypointNameBox = new EditBox(this.font, left + 10, y, 102, 18, Component.literal("Название"));
         waypointNameBox.setMaxLength(22);
-        waypointNameBox.setHint(Component.literal("Имя метки/спавна..."));
+        waypointNameBox.setHint(Component.literal("Имя метки..."));
         this.addRenderableWidget(waypointNameBox);
 
-        this.addRenderableWidget(new StyledButton(left + 131, y, 54, 18,
+        WaypointManager.WaypointType curType = WaypointManager.selectedType;
+        this.addRenderableWidget(new StyledButton(left + 114, y, 74, 18,
+                Component.literal(curType.label), curType.color, b -> {
+            WaypointManager.cycleSelectedType();
+            rebuildButtons();
+        }));
+
+        this.addRenderableWidget(new StyledButton(left + 190, y, 52, 18,
                 Component.literal("+ Метка"), theme.positive, b -> {
             String title = waypointNameBox != null ? waypointNameBox.getValue() : "";
             WaypointManager.addHere(title);
             rebuildButtons();
         }));
 
-        this.addRenderableWidget(new StyledButton(left + 188, y, 64, 18,
-                Component.literal("🛏 +Спавн"), 0xF59E0B, b -> {
+        this.addRenderableWidget(new StyledButton(left + 244, y, 56, 18,
+                Component.literal("🛏 Спавн"), 0xF59E0B, b -> {
             String title = waypointNameBox != null ? waypointNameBox.getValue() : "";
             if (SpawnPointManager.tryBindNearBed(title)) {
                 rebuildButtons();
             }
         }));
 
-        this.addRenderableWidget(new StyledButton(left + 255, y, 36, 18,
+        this.addRenderableWidget(new StyledButton(left + 302, y, 32, 18,
                 Component.literal("◎ Я"), theme.secondary, b -> {
             if (Minecraft.getInstance().player != null) {
                 mapCamX = Minecraft.getInstance().player.getX();
@@ -280,9 +288,9 @@ public class PartyScreen extends Screen {
             }
         }));
 
-        String modeTxt = terrainMapMode ? "🧱 Блоки" : "▦ Сетка";
+        String modeTxt = terrainMapMode ? "🧱 GPU" : "▦ Сетка";
         int modeCol = terrainMapMode ? theme.primary : 0x475569;
-        this.addRenderableWidget(new StyledButton(left + 294, y, 64, 18,
+        this.addRenderableWidget(new StyledButton(left + 336, y, 58, 18,
                 Component.literal(modeTxt), modeCol, b -> {
             terrainMapMode = !terrainMapMode;
             rebuildButtons();
@@ -291,26 +299,30 @@ public class PartyScreen extends Screen {
         int rowY = y + 36;
         List<SpawnPointManager.SpawnPoint> spawns = SpawnPointManager.getCurrentWorldSpawns();
 
-        for (SpawnPointManager.SpawnPoint sp : spawns) {
-            if (rowY + 24 > top + panelH - 34) break;
-            if (SpawnPointManager.isChoosingRespawn) {
-                this.addRenderableWidget(new StyledButton(listX + sideW - 76, rowY, 74, 18,
-                        Component.literal("⚡ СПАВН"), 0x06D6A0, b -> {
-                    triggerRespawnAt(sp);
-                }));
-            } else {
-                this.addRenderableWidget(new StyledButton(listX + sideW - 58, rowY, 36, 18,
-                        Component.literal("◎"), theme.secondary, b -> {
-                    mapCamX = sp.bx;
-                    mapCamZ = sp.bz;
-                }));
-                this.addRenderableWidget(new StyledButton(listX + sideW - 20, rowY, 18, 18,
-                        Component.literal("✕"), 0xEF476F, b -> {
-                    SpawnPointManager.removeSpawn(sp.id);
-                    rebuildButtons();
-                }));
+        if (spawns.isEmpty()) {
+            rowY += 14;
+        } else {
+            for (SpawnPointManager.SpawnPoint sp : spawns) {
+                if (rowY + 23 > top + panelH - 34) break;
+                if (SpawnPointManager.isChoosingRespawn) {
+                    this.addRenderableWidget(new StyledButton(listX + sideW - 76, rowY, 74, 18,
+                            Component.literal("⚡ СПАВН"), 0x06D6A0, b -> {
+                        triggerRespawnAt(sp);
+                    }));
+                } else {
+                    this.addRenderableWidget(new StyledButton(listX + sideW - 58, rowY, 36, 18,
+                            Component.literal("◎"), theme.secondary, b -> {
+                        mapCamX = sp.bx;
+                        mapCamZ = sp.bz;
+                    }));
+                    this.addRenderableWidget(new StyledButton(listX + sideW - 20, rowY, 18, 18,
+                            Component.literal("✕"), 0xEF476F, b -> {
+                        SpawnPointManager.removeSpawn(sp.id);
+                        rebuildButtons();
+                    }));
+                }
+                rowY += 23;
             }
-            rowY += 23;
         }
 
         rowY += 14;
@@ -322,15 +334,16 @@ public class PartyScreen extends Screen {
             String rTxt = inRoute ? ("#" + (routeIdx + 1)) : "+Путь";
             int rCol = inRoute ? 0xFFB703 : theme.secondary;
 
+            final String targetId = wp.id;
             this.addRenderableWidget(new StyledButton(listX + sideW - 60, rowY, 38, 18,
                     Component.literal(rTxt), rCol, b -> {
-                WaypointManager.toggleInRoute(wp.id);
+                WaypointManager.toggleInRoute(targetId);
                 rebuildButtons();
             }));
 
             this.addRenderableWidget(new StyledButton(listX + sideW - 20, rowY, 18, 18,
                     Component.literal("✕"), 0xEF476F, b -> {
-                WaypointManager.removeWaypoint(wp.id);
+                WaypointManager.removeWaypoint(targetId);
                 rebuildButtons();
             }));
 
@@ -477,25 +490,26 @@ public class PartyScreen extends Screen {
         for (RecipeAndNoteManager.PinnedRecipe rec : RecipeAndNoteManager.PINNED_RECIPES) {
             if (ry + 58 > top + panelH - 12) break;
             boolean isHud = rec.id.equals(RecipeAndNoteManager.hudPinnedRecipeId);
+            final String recId = rec.id;
             this.addRenderableWidget(new StyledButton(col1X + 114, ry + 6, 66, 18,
                     Component.literal(isHud ? "📌 На HUD" : "На экран"), isHud ? theme.positive : theme.secondary, b -> {
-                RecipeAndNoteManager.toggleHudPin(rec.id);
+                RecipeAndNoteManager.toggleHudPin(recId);
                 rebuildButtons();
             }));
             this.addRenderableWidget(new StyledButton(col1X + 184, ry + 6, 20, 18,
                     Component.literal("✕"), 0xEF476F, b -> {
-                RecipeAndNoteManager.removeRecipe(rec.id);
+                RecipeAndNoteManager.removeRecipe(recId);
                 rebuildButtons();
             }));
             ry += 62;
         }
 
-        noteInputBox = new EditBox(this.font, col2X, y, 152, 18, Component.literal("Заметка"));
+        noteInputBox = new EditBox(this.font, col2X, y, 160, 18, Component.literal("Заметка"));
         noteInputBox.setMaxLength(48);
         noteInputBox.setHint(Component.literal("Новая заметка..."));
         this.addRenderableWidget(noteInputBox);
 
-        this.addRenderableWidget(new StyledButton(col2X + 156, y, 52, 18,
+        this.addRenderableWidget(new StyledButton(col2X + 164, y, 56, 18,
                 Component.literal("+ Идея"), theme.positive, b -> {
             if (noteInputBox != null) {
                 RecipeAndNoteManager.addNote(noteInputBox.getValue());
@@ -507,7 +521,7 @@ public class PartyScreen extends Screen {
         for (int i = 0; i < RecipeAndNoteManager.NOTES.size(); i++) {
             if (ny + 20 > top + panelH - 12) break;
             final int idx = i;
-            this.addRenderableWidget(new StyledButton(col2X + 190, ny, 18, 16,
+            this.addRenderableWidget(new StyledButton(col2X + 200, ny, 18, 16,
                     Component.literal("✕"), 0xEF476F, b -> {
                 RecipeAndNoteManager.removeNote(idx);
                 rebuildButtons();
@@ -518,8 +532,8 @@ public class PartyScreen extends Screen {
 
     private void buildSettingsTab(int left, int top, ClientConfig.Theme theme) {
         int col1X = left + 16;
-        int col2X = left + 232;
-        int btnW = 206;
+        int col2X = left + 238;
+        int btnW = 212;
         int y = top + 44;
 
         this.addRenderableWidget(new StyledButton(col1X, y, panelW - 32, 20,
@@ -701,7 +715,7 @@ public class PartyScreen extends Screen {
     private int[] getMapBounds() {
         int left = (this.width - panelW) / 2;
         int top = (this.height - panelH) / 2;
-        int sideW = 192;
+        int sideW = 196;
         int mapX = left + 10;
         int mapY = top + 65;
         int mapW = panelW - sideW - 26;
@@ -723,25 +737,38 @@ public class PartyScreen extends Screen {
         Minecraft mc = Minecraft.getInstance();
         ClientConfig.Theme theme = ClientConfig.getTheme();
         long now = System.currentTimeMillis();
-        float openProgress = Math.min(1.0f, (now - openTime) / 220.0f);
+        float openProgress = Math.min(1.0f, (now - openTime) / 200.0f);
         float eased = 1.0f - (float) Math.pow(1.0f - openProgress, 3);
 
-        int dimAlpha = (int) (175 * eased);
+        int dimAlpha = (int) (180 * eased);
         g.fill(0, 0, this.width, this.height, (dimAlpha << 24) | 0x04060B);
 
         int left = (this.width - panelW) / 2;
         int baseTop = (this.height - panelH) / 2;
-        int slideOffset = (int) ((1.0f - eased) * 18);
+        int slideOffset = (int) ((1.0f - eased) * 14);
         int top = baseTop + slideOffset;
 
-        for (int i = 5; i >= 1; i--) {
-            int a = (int) ((15 - i * 2) * eased);
+        for (int i = 4; i >= 1; i--) {
+            int a = (int) ((16 - i * 3) * eased);
             g.fill(left - i * 2, top - i * 2, left + panelW + i * 2, top + panelH + i * 2, (a << 24) | theme.primary);
         }
 
         int borderColor = SpawnPointManager.isChoosingRespawn ? 0xFFFF2A2A : ((0xFF << 24) | theme.primary);
+        int cornerColor = (0xFF << 24) | theme.secondary;
+
         g.fill(left - 1, top - 1, left + panelW + 1, top + panelH + 1, borderColor);
-        g.fill(left, top, left + panelW, top + panelH, 0xF40D1018);
+        g.fill(left, top, left + panelW, top + panelH, 0xF50B0E16);
+
+        // Тактические угловые засечки
+        int cLen = 14;
+        g.fill(left - 2, top - 2, left + cLen, top, cornerColor);
+        g.fill(left - 2, top - 2, left, top + cLen, cornerColor);
+        g.fill(left + panelW - cLen, top - 2, left + panelW + 2, top, cornerColor);
+        g.fill(left + panelW, top - 2, left + panelW + 2, top + cLen, cornerColor);
+        g.fill(left - 2, top + panelH, left + cLen, top + panelH + 2, cornerColor);
+        g.fill(left - 2, top + panelH - cLen, left, top + panelH + 2, cornerColor);
+        g.fill(left + panelW - cLen, top + panelH, left + panelW + 2, top + panelH + 2, cornerColor);
+        g.fill(left + panelW, top + panelH - cLen, left + panelW + 2, top + panelH + 2, cornerColor);
 
         for (BgParticle p : particles) {
             p.y -= p.speedY * 0.016f;
@@ -751,9 +778,9 @@ public class PartyScreen extends Screen {
             g.fill(px, py, px + (int) p.size, py + (int) p.size, (p.alpha << 24) | theme.secondary);
         }
 
-        g.fill(left, top, left + panelW, top + 36, 0xFF151B29);
+        g.fill(left, top, left + panelW, top + 36, 0xFF141A29);
         g.fill(left, top + 35, left + panelW, top + 36, borderColor);
-        String headerTitle = SpawnPointManager.isChoosingRespawn ? "☠ ВЫБОР СПАВНА" : "⚔ CM";
+        String headerTitle = SpawnPointManager.isChoosingRespawn ? "☠ СПАВН" : "⚔ CM";
         g.drawString(this.font, headerTitle, left + 8, top + 14, SpawnPointManager.isChoosingRespawn ? 0xFFFF758F : 0xFFFFFFFF, true);
 
         if (activeTab == 0) {
@@ -967,13 +994,15 @@ public class PartyScreen extends Screen {
                 g.fill(sx - 5, sy + 3, sx + 6, sy + 5, gCol);
             } else {
                 int wCol = (0xFF << 24) | (wp.color & 0xFFFFFF);
-                g.fill(sx - 4, sy - 4, sx + 5, sy + 5, 0xFF000000);
-                g.fill(sx - 3, sy - 3, sx + 4, sy + 4, wCol);
+                g.fill(sx - 5, sy - 5, sx + 6, sy + 6, 0xFF000000);
+                g.fill(sx - 4, sy - 4, sx + 5, sy + 5, wCol);
+                g.fill(sx - 1, sy - 1, sx + 2, sy + 2, 0xFFFFFFFF);
             }
 
             double dist = Math.hypot(wp.x - mc.player.getX(), wp.z - mc.player.getZ());
             String lbl = wp.name + " [" + (int) dist + "м]";
-            g.drawCenteredString(this.font, lbl, sx, sy + 6, wp.isDeath ? 0xFFFFB703 : 0xFFFFFFFF);
+            int lblCol = wp.isDeath ? 0xFFFFB703 : ((0xFF << 24) | (wp.color & 0xFFFFFF));
+            g.drawCenteredString(this.font, lbl, sx, sy + 7, lblCol);
         }
 
         for (SyncPartyPacket.PlayerEntry member : cachedData.members) {
@@ -1004,15 +1033,15 @@ public class PartyScreen extends Screen {
         g.fill(mapX, mapY + mapH - 13, mapX + mapW, mapY + mapH, 0xAA090C14);
         String hint = SpawnPointManager.isChoosingRespawn
                 ? "⚡ ВЫ ПОГИБЛИ! Кликните по кровати 🛏 на карте для возрождения"
-                : "🔴Враг 🟡Нейтр 🟢Мирн • Спавн у кровати: Ctrl+B • ПКМ: метка";
+                : "🔴Враг 🟡Нейтр 🟢Мирн • Спавн: Ctrl+B • ПКМ: поставить выбранную метку";
         if (!SpawnPointManager.isChoosingRespawn && mouseX >= mapX && mouseX <= mapX + mapW && mouseY >= mapY && mouseY <= mapY + mapH) {
             int hoverX = (int) (mapCamX + (mouseX - mapCx) / mapZoom);
             int hoverZ = (int) (mapCamZ + (mouseY - mapCy) / mapZoom);
-            hint = String.format("X:%d Z:%d | 🔴Враг 🟡Нейтр 🟢Мирн | Спавн: Ctrl+B", hoverX, hoverZ);
+            hint = String.format("X:%d Z:%d | Тип: %s | ПКМ: поставить метку", hoverX, hoverZ, WaypointManager.selectedType.label);
         }
         g.drawString(this.font, hint, mapX + 4, mapY + mapH - 10, SpawnPointManager.isChoosingRespawn ? 0xFF06D6A0 : 0xFFE2E8F0, true);
 
-        int sideW = 192;
+        int sideW = 196;
         int listX = left + panelW - sideW - 10;
         g.drawString(this.font, "ТОЧКИ СПАВНА (Ctrl+B у кровати)", listX, top + 64, 0xFFF59E0B, true);
 
@@ -1047,7 +1076,8 @@ public class PartyScreen extends Screen {
             if (shortTitle.length() > 14) {
                 shortTitle = shortTitle.substring(0, 14) + "..";
             }
-            g.drawString(this.font, shortTitle, listX + 6, rowY + 1, wp.isDeath ? 0xFFFFB703 : 0xFFFFFFFF, true);
+            int titleCol = wp.isDeath ? 0xFFFFB703 : ((0xFF << 24) | (wp.color & 0xFFFFFF));
+            g.drawString(this.font, shortTitle, listX + 6, rowY + 1, titleCol, true);
             String xz = String.format("%d, %d", (int) wp.x, (int) wp.z);
             g.drawString(this.font, xz, listX + 6, rowY + 10, 0xFF94A3B8, false);
             rowY += 23;
@@ -1098,10 +1128,10 @@ public class PartyScreen extends Screen {
         int ny = top + 80;
         for (int i = 0; i < RecipeAndNoteManager.NOTES.size(); i++) {
             if (ny + 20 > top + panelH - 12) break;
-            g.fill(col2X, ny, col2X + 186, ny + 16, 0x551A2236);
+            g.fill(col2X, ny, col2X + 196, ny + 16, 0x551A2236);
             String txt = RecipeAndNoteManager.NOTES.get(i);
-            if (txt.length() > 26) {
-                txt = txt.substring(0, 26) + "..";
+            if (txt.length() > 28) {
+                txt = txt.substring(0, 28) + "..";
             }
             g.drawString(this.font, "• " + txt, col2X + 4, ny + 4, 0xFFF1FAEE, false);
             ny += 20;
@@ -1163,4 +1193,3 @@ public class PartyScreen extends Screen {
         return false;
     }
 }
-

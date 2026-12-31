@@ -25,7 +25,7 @@ public class PartyActionPacket {
     public enum Action {
         REQUEST_SYNC, INVITE, ACCEPT, DECLINE, LEAVE_OR_KICK, OPEN_UI,
         ADD_SHARED_WP, REMOVE_SHARED_WP, TOGGLE_SHARED_ROUTE, CLEAR_SHARED_ROUTE,
-        RESPAWN_AT_BED
+        RESPAWN_AT_BED, REMOVE_GRAVE
     }
 
     private final Action action;
@@ -50,12 +50,16 @@ public class PartyActionPacket {
         this.color = color;
     }
 
-    public static PartyActionPacket addWaypoint(String id, String name, double x, double y, double z, String dim, int color) {
-        return new PartyActionPacket(Action.ADD_SHARED_WP, new UUID(0, 0), id + "|" + name, dim, x, y, z, color);
+    public static PartyActionPacket addWaypoint(String id, String name, double x, double y, double z, String dim, int color, String typeName) {
+        return new PartyActionPacket(Action.ADD_SHARED_WP, new UUID(0, 0), id + "|" + typeName + "|" + name, dim, x, y, z, color);
     }
 
     public static PartyActionPacket removeWaypoint(String id) {
         return new PartyActionPacket(Action.REMOVE_SHARED_WP, new UUID(0, 0), id, "", 0, 0, 0, 0);
+    }
+
+    public static PartyActionPacket removeGrave(String graveId) {
+        return new PartyActionPacket(Action.REMOVE_GRAVE, new UUID(0, 0), graveId, "", 0, 0, 0, 0);
     }
 
     public static PartyActionPacket toggleRoute(String id) {
@@ -105,12 +109,14 @@ public class PartyActionPacket {
                     case DECLINE -> PartyManager.declineInvite(sender);
                     case LEAVE_OR_KICK -> PartyManager.leaveOrKick(sender, msg.targetUuid);
                     case ADD_SHARED_WP -> {
-                        String[] p = msg.strA.split("\\|", 2);
+                        String[] p = msg.strA.split("\\|", 3);
                         String wpId = p[0];
-                        String wpName = p.length > 1 ? p[1] : "Метка";
-                        PartyManager.addSharedWaypoint(sender, wpId, wpName, msg.x, msg.y, msg.z, msg.strB, msg.color);
+                        String wpType = p.length > 1 ? p[1] : "NORMAL";
+                        String wpName = p.length > 2 ? p[2] : "Метка";
+                        PartyManager.addSharedWaypoint(sender, wpId, wpName, msg.x, msg.y, msg.z, msg.strB, msg.color, wpType);
                     }
                     case REMOVE_SHARED_WP -> PartyManager.removeSharedWaypoint(sender, msg.strA);
+                    case REMOVE_GRAVE -> PartyManager.removeGraveById(sender, msg.strA);
                     case TOGGLE_SHARED_ROUTE -> PartyManager.toggleSharedRoute(sender, msg.strA);
                     case CLEAR_SHARED_ROUTE -> PartyManager.clearSharedRoute(sender);
                     case RESPAWN_AT_BED -> handleRespawnAtBed(sender, msg);

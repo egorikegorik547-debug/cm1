@@ -3,29 +3,57 @@
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.entity.player.Player;
 
-import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
 
 public class WaypointManager {
+    public enum WaypointType {
+        NORMAL("📍 Метка", "📍", 0x4CC9F0),
+        FOOD("🍖 Еда", "🍖", 0x80ED99),
+        DANGER("⚠ Опасность", "⚠", 0xFF3B3B),
+        SAFE("🛡 Безопасно", "🛡", 0x06D6A0),
+        LOOT("💎 Лут/Данж", "💎", 0xFFD166),
+        BASE("🏠 Дом/База", "🏠", 0xB5179E);
+
+        public final String label;
+        public final String icon;
+        public final int color;
+
+        WaypointType(String label, String icon, int color) {
+            this.label = label;
+            this.icon = icon;
+            this.color = color;
+        }
+
+        public static WaypointType fromName(String name) {
+            for (WaypointType t : values()) {
+                if (t.name().equalsIgnoreCase(name)) return t;
+            }
+            return NORMAL;
+        }
+    }
+
     public static class Waypoint {
         public final String id;
         public String name;
         public double x, y, z;
         public String dimension;
+        public WaypointType type;
         public int color;
         public boolean isDeath;
         public boolean isServerGrave;
         public boolean isShared;
 
-        public Waypoint(String id, String name, double x, double y, double z, String dimension, int color, boolean isDeath, boolean isServerGrave, boolean isShared) {
+        public Waypoint(String id, String name, double x, double y, double z, String dimension,
+                        WaypointType type, int color, boolean isDeath, boolean isServerGrave, boolean isShared) {
             this.id = id;
             this.name = name;
             this.x = x;
             this.y = y;
             this.z = z;
             this.dimension = dimension;
+            this.type = type != null ? type : WaypointType.NORMAL;
             this.color = color;
             this.isDeath = isDeath;
             this.isServerGrave = isServerGrave;
@@ -33,12 +61,16 @@ public class WaypointManager {
         }
     }
 
-    public static final int[] PALETTE = { 0x4CC9F0, 0x06D6A0, 0xFFD166, 0xEF476F, 0xB5179E };
+    public static WaypointType selectedType = WaypointType.NORMAL;
     public static final List<Waypoint> WAYPOINTS = new ArrayList<>();
     public static final List<String> ROUTE_IDS = new ArrayList<>();
-    private static int colorCycle = 0;
 
     private static final Path SAVE_PATH = Paths.get("config", "combatmarker_waypoints.txt");
+
+    public static void cycleSelectedType() {
+        WaypointType[] vals = WaypointType.values();
+        selectedType = vals[(selectedType.ordinal() + 1) % vals.length];
+    }
 
     public static void addHere(String customName) {
         Minecraft mc = Minecraft.getInstance();
@@ -49,24 +81,27 @@ public class WaypointManager {
     }
 
     public static void addAtCoords(String customName, double x, double y, double z, String dim) {
-        String name = (customName == null || customName.trim().isEmpty())
-                ? "Метка #" + (WAYPOINTS.size() + 1)
-                : customName.trim();
-        int col = PALETTE[colorCycle % PALETTE.length];
-        colorCycle++;
+        WaypointType t = selectedType;
+        String cleanInput = customName != null ? customName.trim() : "";
+        String baseName = cleanInput.isEmpty()
+                ? (t.label + " #" + (WAYPOINTS.size() + 1))
+                : (t.icon + " " + cleanInput);
 
         String id = UUID.randomUUID().toString();
         if (PartyScreen.cachedData.inParty) {
-            CombatMarkerMod.CHANNEL.sendToServer(PartyActionPacket.addWaypoint(id, name, x, y, z, dim, col));
+            WAYPOINTS.add(new Waypoint(id, baseName, x, y, z, dim, t, t.color, false, false, true));
+            PartyScreen.needsRebuild = true;
+            CombatMarkerMod.CHANNEL.sendToServer(PartyActionPacket.addWaypoint(id, baseName, x, y, z, dim, t.color, t.name()));
         } else {
-            WAYPOINTS.add(new Waypoint(id, name, x, y, z, dim, col, false, false, false));
+            WAYPOINTS.add(new Waypoint(id, baseName, x, y, z, dim, t, t.color, false, false, false));
             save();
+            PartyScreen.needsRebuild = true;
         }
     }
 
     public static void setLocalDeathFallback(double x, double y, double z, String dimension) {
         WAYPOINTS.removeIf(w -> w.id.equals("death_local"));
-        Waypoint deathWp = new Waypoint("death_local", "☠ Место смерти", x, y, z, dimension, 0xFF2A2A, true, false, false);
+        Waypoint deathWp = new Waypoint("death_local", "☠ Место смерти", x, y, z, dimension, WaypointType.DANGER, 0xFF2A2A, true, false, false);
         WAYPOINTS.add(0, deathWp);
         save();
     }
@@ -89,7 +124,7 @@ public class WaypointManager {
 
             Waypoint existing = findById(wpId);
             if (existing == null) {
-                WAYPOINTS.add(0, new Waypoint(wpId, label, g.x(), g.y(), g.z(), g.dimension(), col, true, true, false));
+                WAYPOINTS.add(0, new Waypoint(wpId, label, g.x(), g.y(), g.z(), g.dimension(), WaypointType.DANGER, col, true, true, false));
             } else {
                 existing.name = label;
                 existing.x = g.x();
@@ -104,26 +139,26 @@ public class WaypointManager {
         }
         WAYPOINTS.removeIf(w -> w.isServerGrave && !validGraveIds.contains(w.id));
 
-        // Синхронизируем общие метки отряда
         Set<String> validSharedIds = new HashSet<>();
         for (SyncPartyPacket.SharedWaypointEntry sw : sharedWps) {
             validSharedIds.add(sw.id());
             Waypoint existing = findById(sw.id());
-            String fullTitle = sw.name() + " (" + sw.author() + ")";
+            WaypointType wType = WaypointType.fromName(sw.typeName());
+            String fullTitle = sw.name().contains("(" + sw.author() + ")") ? sw.name() : (sw.name() + " (" + sw.author() + ")");
             if (existing == null) {
-                WAYPOINTS.add(new Waypoint(sw.id(), fullTitle, sw.x(), sw.y(), sw.z(), sw.dimension(), sw.color(), false, false, true));
+                WAYPOINTS.add(new Waypoint(sw.id(), fullTitle, sw.x(), sw.y(), sw.z(), sw.dimension(), wType, sw.color(), false, false, true));
             } else {
                 existing.name = fullTitle;
                 existing.x = sw.x();
                 existing.y = sw.y();
                 existing.z = sw.z();
                 existing.dimension = sw.dimension();
+                existing.type = wType;
                 existing.color = sw.color();
             }
         }
         WAYPOINTS.removeIf(w -> w.isShared && !validSharedIds.contains(w.id));
 
-        // Если игрок в пати — маршрут общий для всей команды
         if (PartyScreen.cachedData.inParty) {
             ROUTE_IDS.clear();
             ROUTE_IDS.addAll(serverRoute);
@@ -140,21 +175,31 @@ public class WaypointManager {
 
     public static void removeWaypoint(String id) {
         Waypoint target = findById(id);
-        if (target != null && target.isShared && PartyScreen.cachedData.inParty) {
+        if (target == null) return;
+
+        WAYPOINTS.removeIf(w -> w.id.equals(id));
+        ROUTE_IDS.remove(id);
+        PartyScreen.needsRebuild = true;
+
+        if (target.isServerGrave && id.startsWith("grave_")) {
+            String rawGraveId = id.substring(6);
+            CombatMarkerMod.CHANNEL.sendToServer(PartyActionPacket.removeGrave(rawGraveId));
+            return;
+        }
+
+        if (target.isShared && PartyScreen.cachedData.inParty) {
             CombatMarkerMod.CHANNEL.sendToServer(PartyActionPacket.removeWaypoint(id));
             return;
         }
-        WAYPOINTS.removeIf(w -> w.id.equals(id));
-        if (PartyScreen.cachedData.inParty && ROUTE_IDS.contains(id)) {
-            CombatMarkerMod.CHANNEL.sendToServer(PartyActionPacket.toggleRoute(id));
-        } else {
-            ROUTE_IDS.remove(id);
-            save();
-        }
+
+        save();
     }
 
     public static void toggleInRoute(String id) {
         if (PartyScreen.cachedData.inParty) {
+            if (ROUTE_IDS.contains(id)) ROUTE_IDS.remove(id);
+            else ROUTE_IDS.add(id);
+            PartyScreen.needsRebuild = true;
             CombatMarkerMod.CHANNEL.sendToServer(PartyActionPacket.toggleRoute(id));
             return;
         }
@@ -164,14 +209,16 @@ public class WaypointManager {
             ROUTE_IDS.add(id);
         }
         save();
+        PartyScreen.needsRebuild = true;
     }
 
     public static void clearRoute() {
+        ROUTE_IDS.clear();
+        PartyScreen.needsRebuild = true;
         if (PartyScreen.cachedData.inParty) {
             CombatMarkerMod.CHANNEL.sendToServer(PartyActionPacket.clearRoute());
             return;
         }
-        ROUTE_IDS.clear();
         save();
     }
 
@@ -195,12 +242,7 @@ public class WaypointManager {
         Waypoint next = route.get(0);
         double dist = Math.hypot(next.x - player.getX(), next.z - player.getZ());
         if (dist < 5.0 && Math.abs(next.y - player.getY()) < 6.0) {
-            if (PartyScreen.cachedData.inParty) {
-                CombatMarkerMod.CHANNEL.sendToServer(PartyActionPacket.toggleRoute(next.id));
-            } else {
-                ROUTE_IDS.remove(next.id);
-                save();
-            }
+            toggleInRoute(next.id);
         }
     }
 
@@ -225,7 +267,8 @@ public class WaypointManager {
                         String.valueOf(w.z),
                         w.dimension,
                         String.valueOf(w.color),
-                        String.valueOf(w.isDeath)
+                        String.valueOf(w.isDeath),
+                        w.type.name()
                 ));
             }
             Files.write(SAVE_PATH, lines, StandardCharsets.UTF_8);
@@ -248,6 +291,7 @@ public class WaypointManager {
                 }
                 String[] parts = line.split("\\|");
                 if (parts.length >= 8) {
+                    WaypointType t = parts.length >= 9 ? WaypointType.fromName(parts[8]) : WaypointType.NORMAL;
                     WAYPOINTS.add(new Waypoint(
                             parts[0],
                             parts[1],
@@ -255,6 +299,7 @@ public class WaypointManager {
                             Double.parseDouble(parts[3]),
                             Double.parseDouble(parts[4]),
                             parts[5],
+                            t,
                             Integer.parseInt(parts[6]),
                             Boolean.parseBoolean(parts[7]),
                             false,

@@ -96,10 +96,10 @@ public class PartyManager {
         addCombatLog("💀 " + player.getName().getString() + " погиб от " + killer);
     }
 
-    public static void addSharedWaypoint(ServerPlayer actor, String id, String name, double x, double y, double z, String dim, int color) {
+    public static void addSharedWaypoint(ServerPlayer actor, String id, String name, double x, double y, double z, String dim, int color, String typeName) {
         Party party = PLAYER_PARTY.get(actor.getUUID());
         if (party == null) return;
-        party.sharedWaypoints.add(new SyncPartyPacket.SharedWaypointEntry(id, name, actor.getName().getString(), x, y, z, dim, color));
+        party.sharedWaypoints.add(new SyncPartyPacket.SharedWaypointEntry(id, name, actor.getName().getString(), x, y, z, dim, color, typeName));
         broadcastParty(actor.getServer(), party, "📍 " + actor.getName().getString() + " поставил общую метку: " + name, ChatFormatting.AQUA);
         syncAllPlayers(actor.getServer());
     }
@@ -145,6 +145,17 @@ public class PartyManager {
                 deadPlayer.sendSystemMessage(Component.literal(msg).withStyle(ChatFormatting.GOLD));
             }
             syncAllPlayers(server);
+        }
+    }
+
+        public static void removeGraveById(ServerPlayer actor, String graveId) {
+        boolean removed = ACTIVE_GRAVES.removeIf(g -> g.graveId.equals(graveId));
+        if (removed && actor.getServer() != null) {
+            Party party = PLAYER_PARTY.get(actor.getUUID());
+            if (party != null) {
+                party.sharedRoute.remove("grave_" + graveId);
+            }
+            syncAllPlayers(actor.getServer());
         }
     }
 
@@ -385,4 +396,5 @@ public class PartyManager {
                 }));
     }
 }
+
 

@@ -1,9 +1,12 @@
 ﻿package ru.friend.combatmarker;
 
+import com.mojang.blaze3d.platform.NativeImage;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.core.BlockPos;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.NeutralMob;
@@ -27,12 +30,23 @@ public class WorldMapRenderer {
     private static boolean hasUnsavedChanges = false;
     private static long lastSaveTimestamp = 0;
     private static boolean isSavingNow = false;
+    private static boolean textureDirty = true;
+
+    private static DynamicTexture mapTexture = null;
+    private static ResourceLocation mapTextureLoc = null;
+    private static int texW = 0;
+    private static int texH = 0;
+    private static double lastCamX = Double.NaN;
+    private static double lastCamZ = Double.NaN;
+    private static double lastZoom = Double.NaN;
+    private static int lastChunkCount = -1;
 
     private static final Path FOG_DIR = Paths.get("config", "combatmarker_map");
 
     public static void clearCache() {
         EXPLORED_CHUNKS.clear();
         lastLoadedDim = "";
+        textureDirty = true;
     }
 
     private static String getStorageKey(String dim) {
@@ -46,6 +60,7 @@ public class WorldMapRenderer {
         if (!storageKey.equals(lastLoadedDim)) {
             loadDimension(storageKey);
             lastLoadedDim = storageKey;
+            textureDirty = true;
         }
 
         Map<Long, int[]> dimMap = EXPLORED_CHUNKS.computeIfAbsent(storageKey, k -> new ConcurrentHashMap<>());
@@ -53,7 +68,7 @@ public class WorldMapRenderer {
         int pChunkZ = ((int) Math.floor(player.getZ())) >> 4;
         int chunkRad = 7;
 
-        int bakedBudget = 2; // Максимум 2 чанка за вызов = 0 лагов при ходьбе
+        int bakedBudget = 2;
         for (int dx = -chunkRad; dx <= chunkRad && bakedBudget > 0; dx++) {
             for (int dz = -chunkRad; dz <= chunkRad && bakedBudget > 0; dz++) {
                 if (dx * dx + dz * dz > 42) continue;
@@ -66,6 +81,7 @@ public class WorldMapRenderer {
                     if (baked != null) {
                         dimMap.put(key, baked);
                         hasUnsavedChanges = true;
+                        textureDirty = true;
                         bakedBudget--;
                     }
                 }
@@ -80,6 +96,72 @@ public class WorldMapRenderer {
         }
     }
 
+    private static void ensureTextureSize(Minecraft mc, int w, int h) {
+        if (mapTexture == null || texW != w || texH != h) {
+            if (mapTexture != null) {
+                mapTexture.close();
+            }
+            texW = Math.max(16, w);
+            texH = Math.max(16, h);
+            mapTexture = new DynamicTexture(texW, texH, false);
+            mapTextureLoc = mc.getTextureManager().register("combatmarker_gpu_map", mapTexture);
+            textureDirty = true;
+        }
+    }
+
+    private static void rebuildGpuTexture(Map<Long, int[]> dimMap, int w, int h, double camX, double camZ, double zoom) {
+        NativeImage img = mapTexture.getPixels();
+        if (img == null) return;
+
+        int halfW = w / 2;
+        int halfH = h / 2;
+        double invZoom = 1.0 / zoom;
+        final int fogAbgr = 0xFF0E0806;
+
+        int[] wxLookup = new int[w];
+        for (int px = 0; px < w; px++) {
+            wxLookup[px] = (int) Math.floor(camX + (px - halfW) * invZoom);
+        }
+
+        for (int py = 0; py < h; py++) {
+            int wz = (int) Math.floor(camZ + (py - halfH) * invZoom);
+            int cz = wz >> 4;
+            int lz = wz & 15;
+            long czPart = cz & 0xFFFFFFFFL;
+
+            int cachedCx = Integer.MIN_VALUE;
+            int[] cachedChunk = null;
+
+            for (int px = 0; px < w; px++) {
+                int wx = wxLookup[px];
+                int cx = wx >> 4;
+                if (cx != cachedCx) {
+                    cachedCx = cx;
+                    long key = (((long) cx) << 32) | czPart;
+                    cachedChunk = dimMap.get(key);
+                }
+
+                if (cachedChunk == null) {
+                    img.setPixelRGBA(px, py, fogAbgr);
+                } else {
+                    int argb = cachedChunk[(lz << 4) | (wx & 15)];
+                    int r = (argb >> 16) & 0xFF;
+                    int g = (argb >> 8) & 0xFF;
+                    int b = argb & 0xFF;
+                    int abgr = 0xFF000000 | (b << 16) | (g << 8) | r;
+                    img.setPixelRGBA(px, py, abgr);
+                }
+            }
+        }
+
+        mapTexture.upload();
+        lastCamX = camX;
+        lastCamZ = camZ;
+        lastZoom = zoom;
+        lastChunkCount = dimMap.size();
+        textureDirty = false;
+    }
+
     public static void renderTerrainAndMobs(GuiGraphics g, Minecraft mc, int mapX, int mapY, int mapW, int mapH,
                                             double camX, double camZ, double zoom, int mouseX, int mouseY) {
         ClientLevel level = mc.level;
@@ -91,83 +173,46 @@ public class WorldMapRenderer {
         if (!storageKey.equals(lastLoadedDim)) {
             loadDimension(storageKey);
             lastLoadedDim = storageKey;
+            textureDirty = true;
         }
         Map<Long, int[]> dimMap = EXPLORED_CHUNKS.getOrDefault(storageKey, Collections.emptyMap());
 
-        int mapCx = mapX + mapW / 2;
-        int mapCy = mapY + mapH / 2;
+        int minChunkX = ((int) Math.floor(camX - (mapW / 2.0) / zoom)) >> 4;
+        int maxChunkX = ((int) Math.ceil(camX + (mapW / 2.0) / zoom)) >> 4;
+        int minChunkZ = ((int) Math.floor(camZ - (mapH / 2.0) / zoom)) >> 4;
+        int maxChunkZ = ((int) Math.ceil(camZ + (mapH / 2.0) / zoom)) >> 4;
 
-        g.fill(mapX, mapY, mapX + mapW, mapY + mapH, 0xFF06080E);
-
-        int minBlockX = (int) Math.floor(camX - (mapW / 2.0) / zoom) - 1;
-        int maxBlockX = (int) Math.ceil(camX + (mapW / 2.0) / zoom) + 1;
-        int minBlockZ = (int) Math.floor(camZ - (mapH / 2.0) / zoom) - 1;
-        int maxBlockZ = (int) Math.ceil(camZ + (mapH / 2.0) / zoom) + 1;
-
-        int minChunkX = minBlockX >> 4;
-        int maxChunkX = maxBlockX >> 4;
-        int minChunkZ = minBlockZ >> 4;
-        int maxChunkZ = maxBlockZ >> 4;
-
-        int step = zoom < 0.35 ? 4 : (zoom < 0.75 ? 2 : 1);
-        int frameBakeBudget = 4;
-
-        for (int cx = minChunkX; cx <= maxChunkX; cx++) {
-            for (int cz = minChunkZ; cz <= maxChunkZ; cz++) {
+        int bakeBudget = 3;
+        for (int cx = minChunkX; cx <= maxChunkX && bakeBudget > 0; cx++) {
+            for (int cz = minChunkZ; cz <= maxChunkZ && bakeBudget > 0; cz++) {
                 long key = (((long) cx) << 32) | (cz & 0xFFFFFFFFL);
-                int[] colors = dimMap.get(key);
-
-                if (colors == null && frameBakeBudget > 0 && level.hasChunk(cx, cz)) {
+                if (!dimMap.containsKey(key) && level.hasChunk(cx, cz)) {
                     double cCenterX = (cx << 4) + 8.0;
                     double cCenterZ = (cz << 4) + 8.0;
                     if (Math.hypot(cCenterX - player.getX(), cCenterZ - player.getZ()) <= 104.0) {
-                        colors = bakeChunk(level, cx, cz);
-                        if (colors != null) {
-                            dimMap.put(key, colors);
+                        int[] baked = bakeChunk(level, cx, cz);
+                        if (baked != null) {
+                            dimMap.put(key, baked);
                             hasUnsavedChanges = true;
-                            frameBakeBudget--;
-                        }
-                    }
-                }
-
-                if (colors == null) continue;
-
-                int baseWorldX = cx << 4;
-                int baseWorldZ = cz << 4;
-
-                for (int lz = 0; lz < 16; lz += step) {
-                    int wz = baseWorldZ + lz;
-                    if (wz < minBlockZ || wz > maxBlockZ) continue;
-                    int sy0 = mapCy + (int) Math.floor((wz - camZ) * zoom);
-                    int sy1 = mapCy + (int) Math.ceil((wz + step - camZ) * zoom);
-                    if (sy1 <= sy0) sy1 = sy0 + 1;
-
-                    int runStartLx = -1;
-                    int runColor = 0;
-
-                    for (int lx = 0; lx <= 16; lx += step) {
-                        int col = 0;
-                        if (lx < 16) {
-                            int wx = baseWorldX + lx;
-                            if (wx >= minBlockX && wx <= maxBlockX) {
-                                col = colors[(lz << 4) | lx];
-                            }
-                        }
-
-                        if (col != runColor) {
-                            if (runColor != 0 && runStartLx >= 0) {
-                                int sx0 = mapCx + (int) Math.floor((baseWorldX + runStartLx - camX) * zoom);
-                                int sx1 = mapCx + (int) Math.ceil((baseWorldX + lx - camX) * zoom);
-                                if (sx1 <= sx0) sx1 = sx0 + 1;
-                                g.fill(sx0, sy0, sx1, sy1, runColor);
-                            }
-                            runColor = col;
-                            runStartLx = lx;
+                            textureDirty = true;
+                            bakeBudget--;
                         }
                     }
                 }
             }
         }
+
+        ensureTextureSize(mc, mapW, mapH);
+        if (textureDirty || camX != lastCamX || camZ != lastCamZ || zoom != lastZoom || dimMap.size() != lastChunkCount) {
+            rebuildGpuTexture(dimMap, texW, texH, camX, camZ, zoom);
+        }
+
+        if (mapTextureLoc != null) {
+            g.blit(mapTextureLoc, mapX, mapY, 0, 0, mapW, mapH, texW, texH);
+        }
+
+        int mapCx = mapX + mapW / 2;
+        int mapCy = mapY + mapH / 2;
 
         int playerSx = mapCx + (int) ((player.getX() - camX) * zoom);
         int playerSy = mapCy + (int) ((player.getZ() - camZ) * zoom);
@@ -180,7 +225,6 @@ public class WorldMapRenderer {
             drawCircleOutline(g, playerSx, playerSy, mobRadPx, 0x44FF595E);
         }
 
-        // 3 категории мобов в радиусе 50 метров: Враждебные (Красные), Нейтральные (Жёлтые), Дружелюбные (Зелёные)
         AABB scanBox = player.getBoundingBox().inflate(50.0);
         List<Entity> entities = level.getEntities(player, scanBox, e -> e instanceof LivingEntity && !(e instanceof Player) && e.isAlive());
 

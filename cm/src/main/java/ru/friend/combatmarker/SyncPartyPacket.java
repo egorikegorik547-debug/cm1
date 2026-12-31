@@ -46,7 +46,8 @@ public class SyncPartyPacket {
             double y,
             double z,
             String dimension,
-            int color
+            int color,
+            String typeName
     ) {}
 
     public final boolean inParty;
@@ -101,6 +102,7 @@ public class SyncPartyPacket {
             buf.writeDouble(w.z);
             buf.writeUtf(w.dimension);
             buf.writeInt(w.color);
+            buf.writeUtf(w.typeName != null ? w.typeName : "NORMAL");
         }
 
         buf.writeInt(msg.sharedRoute.size());
@@ -148,7 +150,7 @@ public class SyncPartyPacket {
         int wSize = buf.readInt();
         List<SharedWaypointEntry> wps = new ArrayList<>();
         for (int i = 0; i < wSize; i++) {
-            wps.add(new SharedWaypointEntry(buf.readUtf(), buf.readUtf(), buf.readUtf(), buf.readDouble(), buf.readDouble(), buf.readDouble(), buf.readUtf(), buf.readInt()));
+            wps.add(new SharedWaypointEntry(buf.readUtf(), buf.readUtf(), buf.readUtf(), buf.readDouble(), buf.readDouble(), buf.readDouble(), buf.readUtf(), buf.readInt(), buf.readUtf()));
         }
 
         int rSize = buf.readInt();
@@ -210,3 +212,4 @@ public class SyncPartyPacket {
         ctx.get().setPacketHandled(true);
     }
 }
+
