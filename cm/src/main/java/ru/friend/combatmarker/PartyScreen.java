@@ -42,6 +42,10 @@ public class PartyScreen extends Screen {
     private EditBox discordChannelBox;
     private boolean showDiscordSetup = false;
 
+    private String savedWaypointDraft = "";
+    private String savedNoteDraft = "";
+    private String savedDiscordDraft = "";
+
     private final List<BgParticle> particles = new ArrayList<>();
 
     private double mapCamX = 0;
@@ -143,6 +147,9 @@ public class PartyScreen extends Screen {
     }
 
     private void rebuildButtons() {
+        if (waypointNameBox != null) savedWaypointDraft = waypointNameBox.getValue();
+        if (noteInputBox != null) savedNoteDraft = noteInputBox.getValue();
+        if (discordMsgBox != null) savedDiscordDraft = discordMsgBox.getValue();
         this.clearWidgets();
         updatePanelSize();
         ClientConfig.Theme theme = ClientConfig.getTheme();
@@ -256,6 +263,7 @@ public class PartyScreen extends Screen {
         waypointNameBox = new EditBox(this.font, left + 10, y, 102, 18, Component.literal("Название"));
         waypointNameBox.setMaxLength(22);
         waypointNameBox.setHint(Component.literal("Имя метки..."));
+        waypointNameBox.setValue(savedWaypointDraft);
         this.addRenderableWidget(waypointNameBox);
 
         WaypointManager.WaypointType curType = WaypointManager.selectedType;
@@ -454,6 +462,8 @@ public class PartyScreen extends Screen {
             discordMsgBox = new EditBox(this.font, padX, inputY, innerW - 144, 18, Component.literal("Сообщение"));
             discordMsgBox.setMaxLength(200);
             discordMsgBox.setHint(Component.literal("Написать в Discord (Ctrl+V работает)..."));
+            discordMsgBox.setValue(savedDiscordDraft);
+            discordMsgBox.setResponder(val -> savedDiscordDraft = val);
             this.addRenderableWidget(discordMsgBox);
 
             this.addRenderableWidget(new StyledButton(padX + innerW - 140, inputY, 64, 18,
@@ -479,6 +489,7 @@ public class PartyScreen extends Screen {
                 ? Minecraft.getInstance().player.getName().getString()
                 : "Player";
         DiscordBridge.sendMessageAsync(sender, text);
+        savedDiscordDraft = "";
         discordMsgBox.setValue("");
     }
     private void buildCraftsAndNotesTab(int left, int top, ClientConfig.Theme theme) {
@@ -507,6 +518,7 @@ public class PartyScreen extends Screen {
         noteInputBox = new EditBox(this.font, col2X, y, 160, 18, Component.literal("Заметка"));
         noteInputBox.setMaxLength(48);
         noteInputBox.setHint(Component.literal("Новая заметка..."));
+        noteInputBox.setValue(savedNoteDraft);
         this.addRenderableWidget(noteInputBox);
 
         this.addRenderableWidget(new StyledButton(col2X + 164, y, 56, 18,
@@ -606,7 +618,7 @@ public class PartyScreen extends Screen {
     @Override
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
         if (activeTab == 5 && !showDiscordSetup && (keyCode == GLFW.GLFW_KEY_ENTER || keyCode == GLFW.GLFW_KEY_KP_ENTER)) {
-            if (discordMsgBox != null && discordMsgBox.isFocused()) {
+            if (discordMsgBox != null && !discordMsgBox.getValue().trim().isEmpty()) {
                 sendDiscordInput();
                 return true;
             }
@@ -723,10 +735,18 @@ public class PartyScreen extends Screen {
         return new int[]{ mapX, mapY, mapW, mapH };
     }
 
+    private boolean isAnyTextBoxFocused() {
+        return (waypointNameBox != null && waypointNameBox.isFocused())
+                || (noteInputBox != null && noteInputBox.isFocused())
+                || (discordMsgBox != null && discordMsgBox.isFocused())
+                || (discordTokenBox != null && discordTokenBox.isFocused())
+                || (discordChannelBox != null && discordChannelBox.isFocused());
+    }
+
     @Override
     public void tick() {
         super.tick();
-        if (needsRebuild) {
+        if (needsRebuild && !isAnyTextBoxFocused()) {
             needsRebuild = false;
             rebuildButtons();
         }
@@ -1193,3 +1213,4 @@ public class PartyScreen extends Screen {
         return false;
     }
 }
+
